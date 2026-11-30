@@ -120,7 +120,8 @@
       el.classList.add("has-" + top.kind);
       var span = document.createElement("span");
       span.className = "day-alert alert-" + top.kind; span.textContent = top.event;
-      el.insertBefore(span, el.querySelector(".visually-hidden:last-child"));
+      // Before the card's own screen-reader label (a direct child), not the nested "chance of rain" one.
+      el.insertBefore(span, el.querySelector(":scope > .visually-hidden"));
     });
   }
 
