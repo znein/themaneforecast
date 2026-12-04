@@ -110,7 +110,11 @@
 
     // Do the two forecasts agree? (Neighcast's wording)
     var src = $("blanket-sources"), lo = N.soloLevel(shifted(n0), "om", S), ln = N.soloLevel(shifted(n0), "nws", S);
-    if (!n0.nws) {
+    if (bundle.om.from_nws) {
+      src.className = "blanket-sources warn";
+      src.innerHTML = "<b>National Weather Service only.</b> Open-Meteo didn't load, so tonight's call uses the NWS forecast alone. " +
+        '<button type="button" class="btn btn-small" id="blanket-retry">Try again</button>';
+    } else if (!n0.nws) {
       src.className = "blanket-sources warn";
       src.textContent = "Only Open-Meteo tonight: the National Weather Service forecast " + (bundle.nwsHourly ? "doesn't reach this night yet." : "didn't load.");
     } else if (lo !== ln) {

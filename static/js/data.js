@@ -25,6 +25,14 @@
       throw new Error(e && e.name === "AbortError" ? host + " took too long" : host + " couldn't be reached");
     }).then(function (v) { clearTimeout(timer); return v; }, function (e) { clearTimeout(timer); throw e; });
   }
+  // Open-Meteo sometimes refuses a request for a moment (busy, or a dropped connection): ask once more
+  // after 2 seconds. A request that timed out isn't repeated, so a slow source can't hold the page twice as long.
+  function getJSONRetry(url) {
+    return getJSON(url).catch(function (e) {
+      if (/took too long/.test(e.message)) throw e;
+      return new Promise(function (ok) { setTimeout(ok, 2000); }).then(function () { return getJSON(url); });
+    });
+  }
 
   // ---------- the place: zip, town or GPS -> rounded coordinates, saved on this device ----------
   function getPlace() { var p = read(PLACE_KEY); return p && isFinite(p.lat) && isFinite(p.lon) ? p : null; }
@@ -96,8 +104,8 @@
           instruction: p.instruction || "", startMs: Date.parse(p.onset || p.effective), endMs: Date.parse(p.ends || p.expires) };
       });
     });
-    return Promise.all([settle(forecast), settle(grid), settle(getJSON(modelsURL(lat, lon))),
-      settle(getJSON(N.forecastURL(lat, lon))), N.nwsHourly(lat, lon), settle(alerts)]).then(function (r) {
+    return Promise.all([settle(forecast), settle(grid), settle(getJSONRetry(modelsURL(lat, lon))),
+      settle(getJSONRetry(N.forecastURL(lat, lon))), N.nwsHourly(lat, lon), settle(alerts)]).then(function (r) {
       if (!r[0].ok) throw new Error("The National Weather Service didn't answer (" + r[0].err + ").");
       var errors = [];  // plain names for the page's "didn't answer" note
       if (!r[1].ok) errors.push("The NWS hourly forecast");
@@ -234,6 +242,36 @@
     var spread = {}, block = {}, span = {};
     (G ? G.rain : []).forEach(function (x) { for (var h = 0; h < x.hours; h++) { spread[x.ms + h * 36e5] = x.inches / x.hours; block[x.ms + h * 36e5] = x.inches; span[x.ms + h * 36e5] = x; } });
     return { spread: spread, block: block, span: span };
+  }
+
+  // ---------- the blanket call when Open-Meteo didn't answer ----------
+  // Neighcast's nights() reads Open-Meteo's hourly arrays. Without them, build the same arrays from the
+  // NWS grid (temperature, wind, gusts, chance, rain and snow spread over their hours), so the blanket
+  // call is made from the National Weather Service alone instead of disappearing.
+  function nwsAsOm(b) {
+    var G = parseGrid(b); if (!G) return null;
+    var keys = Object.keys(G.temp).map(Number).sort(function (x, y) { return x - y; });
+    if (keys.length < 24) return null;
+    var off = offsetOf(b), rain = rainByHour(G).spread, snow = {};
+    G.snow.forEach(function (x) { for (var k = 0; k < x.hours; k++) snow[x.ms + k * 36e5] = x.inches / x.hours; });
+    var h = { time: [], temperature_2m: [], wind_speed_10m: [], wind_gusts_10m: [], precipitation_probability: [], precipitation: [], snowfall: [] };
+    for (var ms = keys[0]; ms <= keys[keys.length - 1]; ms += 36e5) {
+      if (G.temp[ms] == null) break;  // keep the hours back to back, as nights() expects
+      h.time.push(new Date(ms + off).toISOString().slice(0, 16));
+      h.temperature_2m.push(G.temp[ms]);
+      h.wind_speed_10m.push(G.wind[ms] != null ? G.wind[ms] : 0);
+      h.wind_gusts_10m.push(G.gust[ms] != null ? G.gust[ms] : (G.wind[ms] || 0));
+      h.precipitation_probability.push(G.pop[ms] || 0);
+      h.precipitation.push(rain[ms] || 0);
+      h.snowfall.push(snow[ms] || 0);
+    }
+    return { hourly: h, utc_offset_seconds: off / 1000, from_nws: true };
+  }
+  // The bundle the blanket card uses: as fetched, or with the NWS standing in for Open-Meteo.
+  function blanketBundle(b) {
+    if (b.om) return b;
+    var om = nwsAsOm(b);
+    return om ? Object.assign({}, b, { om: om, nwsHourly: null }) : b;
   }
 
   // ---------- Open-Meteo: the four models, by hour ----------
@@ -463,5 +501,5 @@
   }
 
   window.Mane = { getPlace: getPlace, setPlace: setPlace, findPlace: findPlace, findHere: findHere, load: load, context: context,
-    compareDay: compareDay, dayDetail: dayDetail, hourly: hourly, barnMs: barnMs, rainHours: rainHours, clock: clock, barnDate: barnDate, activeAlerts: activeAlerts };
+    compareDay: compareDay, dayDetail: dayDetail, hourly: hourly, barnMs: barnMs, rainHours: rainHours, clock: clock, barnDate: barnDate, activeAlerts: activeAlerts, blanketBundle: blanketBundle };
 })();
