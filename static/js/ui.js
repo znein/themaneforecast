@@ -52,7 +52,11 @@
     renderWeek();
     var alerts = M.activeAlerts(ctx);
     renderAlerts(alerts);
-    if (window.MikeyBlanket) window.MikeyBlanket.render(b, ctx);
+    if (window.MikeyBlanket) {
+      window.MikeyBlanket.render(M.blanketBundle(b), ctx);
+      var retry = $("blanket-retry");
+      if (retry) retry.addEventListener("click", function () { start(true); });
+    }
     if (window.MikeyGuard) window.MikeyGuard.render(Object.assign(M.rainHours(ctx), { alerts: alerts, off: ctx.off }));
   }
 
