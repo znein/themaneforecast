@@ -87,10 +87,11 @@
       return r.json();
     });
   }
+  // past_days=1: after midnight the night that began at 6 pm yesterday is still "tonight", so it must be in the data.
   function forecastURL(lat, lon) {
     return "https://api.open-meteo.com/v1/forecast?latitude=" + lat + "&longitude=" + lon +
       "&hourly=temperature_2m,precipitation_probability,precipitation,snowfall,wind_speed_10m,wind_gusts_10m" +
-      "&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&timezone=auto&forecast_days=8";
+      "&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&timezone=auto&past_days=1&forecast_days=8";
   }
   // NWS: grid point lookup, then its hourly forecast (about 6.5 days). Returns null if unavailable.
   function nwsHourly(lat, lon) {
