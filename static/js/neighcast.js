@@ -120,7 +120,7 @@
 
   // Group hours into nights (6 pm -> 8 am) and the next day (8 am -> 6 pm), per source.
   function nights(h, nws) {
-    var out = [], idx = {};
+    var out = [], idx = {}, nwsFirst = nws ? Object.keys(nws).sort()[0] : null;
     h.time.forEach(function (t, i) { idx[t] = i; });
     var dates = {};
     h.time.forEach(function (t) { dates[t.slice(0, 10)] = true; });
@@ -145,7 +145,10 @@
       };
       if (nws) {
         var nh = hours.map(function (i) { return nws[h.time[i]]; }).filter(Boolean);
-        if (nh.length >= 10) {
+        // Most nights need 10 NWS hours. The night in progress only has the hours still to come (its
+        // NWS forecast starts at the current hour), so there it's enough to have every one of those.
+        var left = hours.filter(function (i) { return h.time[i] >= nwsFirst; }).length;
+        if (nh.length >= Math.min(10, left) && nh.length > 0) {
           var nt = nh.map(function (x) { return x.t; });
           n.nws = { low: min(nt), feelLow: min(nh.map(function (x) { return windChill(x.t, x.wind); })),
                     wind: max(nh.map(function (x) { return x.wind; })), chance: max(nh.map(function (x) { return x.pop; })) };
