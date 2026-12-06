@@ -95,6 +95,32 @@
       </div>
     </section>
 
+    <section class="tonight radar-section" id="radar-section" hidden aria-label="Radar">
+      <div class="wrap">
+        <details class="radar" id="radar">
+          <summary>
+            <i class="bi bi-broadcast" id="radar-icon" aria-hidden="true"></i>
+            <span class="radar-titles"><b id="radar-head">Radar</b><span id="radar-sub"></span></span>
+            <i class="bi bi-chevron-down radar-chev" aria-hidden="true"></i>
+          </summary>
+          <div class="radar-body">
+            <p class="radar-when" id="radar-when" aria-live="polite"></p>
+            <div class="radar-map" id="radar-map"></div>
+            <div class="radar-controls">
+              <button type="button" class="radar-play" id="radar-play" aria-label="Play"><i class="bi bi-play-fill" aria-hidden="true"></i></button>
+              <div class="radar-track">
+                <input type="range" id="radar-slider" min="0" max="0" value="0" aria-label="Time">
+                <div class="radar-ticks" id="radar-ticks"></div>
+              </div>
+            </div>
+            <p class="radar-foot"><span class="radar-scale">Light <i id="radar-legend"></i> Heavy</span>
+              <span>Now: NWS radar. After that: the HRRR model's forecast radar, every 15 minutes.</span></p>
+            <p class="radar-credit">Radar: <a href="https://mesonet.agron.iastate.edu/" target="_blank" rel="noopener">Iowa Environmental Mesonet</a> · Map: <a href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a>, <a href="https://openmaptiles.org/" target="_blank" rel="noopener">© OpenMapTiles</a>, <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a></p>
+          </div>
+        </details>
+      </div>
+    </section>
+
     <section id="forecast" class="forecast">
       <div class="wrap" id="week" hidden>
         <div class="section-head">
@@ -165,6 +191,15 @@
           </select>
         </label>
       </fieldset>
+      <fieldset>
+        <legend>Radar</legend>
+        <label class="select-row" for="radar-chance"><span>Open the radar when the chance of rain or snow reaches</span>
+          <select id="radar-chance" name="radar_chance">
+            <option value="10">10%</option><option value="20">20%</option><option value="30">30%</option><option value="40">40%</option><option value="50">50%</option>
+          </select>
+        </label>
+        <p class="trip-total">Checked against the NWS hourly forecast for the next 16 hours. Below it, the radar stays a one-line drop-down.</p>
+      </fieldset>
       <div class="settings-actions">
         <button type="button" class="btn" id="mikey-settings-reset">Back to the defaults</button>
         <button type="submit" value="save" class="btn btn-primary">Save</button>
@@ -179,7 +214,7 @@
   <footer class="site-footer">
     <div class="wrap footer-inner">
       <span>Team Mikey · made with hay and love for Mom</span>
-      <span>Forecasts from the <a href="https://www.weather.gov/" target="_blank" rel="noopener">National Weather Service</a> and <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>.</span>
+      <span>Forecasts from the <a href="https://www.weather.gov/" target="_blank" rel="noopener">National Weather Service</a> and <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>. Radar from the <a href="https://mesonet.agron.iastate.edu/" target="_blank" rel="noopener">Iowa Environmental Mesonet</a>, map by <a href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a> and <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>.</span>
     </div>
   </footer>
 
@@ -188,6 +223,8 @@
   <script src="static/js/data.js"></script>
   <script src="static/js/blanket.js"></script>
   <script src="static/js/stallguard.js"></script>
+  <script src="static/js/radar_style.js"></script>
+  <script src="static/js/radar.js"></script>
   <script src="static/js/ui.js"></script>
 </body>
 </html>

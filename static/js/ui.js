@@ -58,6 +58,7 @@
       if (retry) retry.addEventListener("click", function () { start(true); });
     }
     if (window.MikeyGuard) window.MikeyGuard.render(Object.assign(M.rainHours(ctx), { alerts: alerts, off: ctx.off }));
+    if (window.ManeRadar) window.ManeRadar.render(ctx);
   }
 
   // ---------- the week ----------

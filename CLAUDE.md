@@ -39,6 +39,13 @@ a weather page for Mikey the gray Holsteiner's barn, made for the family.
   amounts (inches per hour: NWS 6-hour totals spread evenly as bars, each model a line, totals in the
   key matching the compare table); chance of rain lives on the week cards and in the hourly lists. "Hourly" drop-downs
   (blanket card from blanket time to 8 AM, and each day popup) list one row per hour via `Mane.hourly`.
+- Radar card (`radar.js`, tiles redrawn by `radar_style.js`): the latest NWS radar mosaic, then the
+  HRRR simulated radar every 15 minutes to the end of its newest run (about 16 hours ahead), from the
+  Iowa Environmental Mesonet's tile service, on an OpenFreeMap dark map (MapLibre from cdnjs, loaded
+  only when the card opens). No keys. Each tile's colours are IEM's N0Q scale, so `radar_style.js`
+  reads back the dBZ, drops echoes below 8 dBZ and redraws them in the site's palette. The card opens
+  and moves under the blanket card when the NWS hourly chance reaches Mikey's radar setting (default
+  20%, `maneforecast.radar.v1`) within 16 hours; otherwise it's a one-line drop-down after the week.
 - Personal site: no outbound links beyond the footer's data credits; `noindex` keeps it out of search.
 - Naming: lowercase words joined by underscores. Design: gateopenerguide palette (navy +
   `#5cb8ff`), Fraunces headings, Inter body; phones get one row per day, nothing scrolls sideways.
