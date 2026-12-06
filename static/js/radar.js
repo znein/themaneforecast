@@ -1,0 +1,237 @@
+// Radar card: the latest NWS radar mosaic, then the HRRR model's simulated radar every 15 minutes to the
+// end of its newest run (about 16 hours ahead), animated on a map around Mikey's spot.
+// When the NWS hourly chance of rain or snow reaches the chance in Mikey's settings (default 20%) within
+// those hours, the card moves up under the blanket card and opens. Otherwise it's a one-line drop-down
+// lower on the page, and nothing (map library, tiles) loads until it's opened.
+// Tiles: Iowa Environmental Mesonet (radar + HRRR), redrawn by radar_style.js. Map: OpenFreeMap. No keys.
+(function () {
+  "use strict";
+  var section = document.getElementById("radar-section"), card = document.getElementById("radar");
+  if (!section || !card) return;
+  var $ = function (id) { return document.getElementById(id); };
+  var IEM = "https://mesonet.agron.iastate.edu", HRRR_META = IEM + "/data/gis/images/4326/hrrr/refd_1080.json";
+  var RADAR_META = IEM + "/data/gis/images/4326/USCOMP/n0q_0.json";
+  var MAPLIBRE = "https://cdnjs.cloudflare.com/ajax/libs/maplibre-gl/5.6.0/maplibre-gl.min";
+  var KEY = "maneforecast.radar.v1", DEFAULTS = { chance: 20 }, CHANCES = [10, 20, 30, 40, 50];
+  var AHEAD_H = 16;        // hours of forecast checked for rain: about where the 15-minute frames end
+  var STEP = 150;          // ms each frame stays up while playing
+  var HOLD_END = STEP, HOLD_START = 0, WRAP_FADE = STEP;   // no pause at the loop point: same rhythm as every other frame
+  var ZOOM = 5.5, REBUILD_MS = 10 * 60e3;                  // fetch new frames when these are older
+
+  // ---------- setting (saved on this device) ----------
+  function clean(s) { s = s || {}; return { chance: CHANCES.indexOf(+s.chance) >= 0 ? +s.chance : DEFAULTS.chance }; }
+  function read() { try { return JSON.parse(localStorage.getItem(KEY) || "null"); } catch (e) { return null; } }
+  function write(v) { try { localStorage.setItem(KEY, JSON.stringify(v)); } catch (e) { /* private mode */ } }
+  var S = clean(read()), CTX = null, wasWet = null;
+
+  // ---------- times, in the barn's own clock ----------
+  var DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  function clock(ms, withDay) {
+    var off = CTX ? CTX.off : 0, d = new Date(ms + off), h = d.getUTCHours(), m = d.getUTCMinutes();
+    var t = (h % 12 || 12) + (m ? ":" + String(m).padStart(2, "0") : "") + (h < 12 ? " AM" : " PM");
+    var today = new Date(Date.now() + off);
+    return withDay && d.getUTCDate() !== today.getUTCDate() ? DAYS[d.getUTCDay()] + " " + t : t;
+  }
+
+  // ---------- is rain or snow coming? (NWS hourly chance, already loaded by the page) ----------
+  function outlook() {
+    var G = CTX && CTX.G;
+    if (!G || !G.pop) return null;
+    var now = Date.now(), from = Math.floor(now / 36e5) * 36e5, to = now + AHEAD_H * 36e5, first = null, peak = 0;
+    Object.keys(G.pop).map(Number).sort(function (a, b) { return a - b; }).forEach(function (ms) {
+      if (ms < from || ms > to || G.pop[ms] == null) return;
+      if (G.pop[ms] >= S.chance && first == null) first = ms;
+      if (first != null) peak = Math.max(peak, G.pop[ms]);
+    });
+    if (first == null) return { wet: false };
+    var snow = (G.snow || []).reduce(function (s, x) { return x.ms + x.hours * 36e5 > from && x.ms < to ? s + x.inches : s; }, 0);
+    return { wet: true, first: first, now: first <= now, peak: peak, word: snow >= 0.1 ? "Snow" : "Rain" };
+  }
+
+  function render() {
+    var o = outlook();
+    if (!o) { section.hidden = true; return; }
+    section.hidden = false;
+    // Up under the blanket card when it's wet, down after the week when it's dry.
+    var anchor = o.wet ? $("blanket-section") : $("forecast");
+    if (anchor && anchor.nextElementSibling !== section) anchor.after(section);
+    section.classList.toggle("is-wet", o.wet);
+    $("radar-icon").className = "bi bi-" + (o.wet ? (o.word === "Snow" ? "cloud-snow" : "cloud-rain") : "broadcast");
+    // The weekday is added only when the rain is more than 12 hours off ("from about 3 AM" at 10 PM).
+    $("radar-head").textContent = o.wet ? (o.now ? o.word + " likely now" : o.word + " from about " + clock(o.first, o.first - Date.now() > 12 * 36e5)) : "Radar";
+    $("radar-sub").textContent = o.wet ? "Up to " + o.peak + "% chance · radar for the next " + AHEAD_H + " hours"
+      : "No rain or snow at " + S.chance + "% or more in the next " + AHEAD_H + " hours";
+    // Open by itself only when it turns wet, so closing it by hand sticks.
+    if (o.wet && wasWet !== true && !card.open) card.open = true;
+    wasWet = o.wet;
+    if (card.open) setup();
+  }
+
+  // ---------- the map (MapLibre, loaded the first time the card opens) ----------
+  var lib = null;
+  function loadLib() {
+    if (window.maplibregl) return Promise.resolve();
+    if (lib) return lib;
+    lib = new Promise(function (res, rej) {
+      var css = document.createElement("link"); css.rel = "stylesheet"; css.href = MAPLIBRE + ".css"; document.head.appendChild(css);
+      var js = document.createElement("script"); js.src = MAPLIBRE + ".js"; js.onload = res;
+      js.onerror = function () { lib = null; rej(new Error("The map didn't load.")); };
+      document.head.appendChild(js);
+    });
+    return lib;
+  }
+
+  var map = null, ready = false, marker = null, place = null, frames = [], idx = 0, timer = null, builtAt = 0, building = false;
+  function pad(n, w) { n = String(n); while (n.length < w) n = "0" + n; return n; }
+  function stamp(d) { return d.getUTCFullYear() + pad(d.getUTCMonth() + 1, 2) + pad(d.getUTCDate(), 2) + pad(d.getUTCHours(), 2) + pad(d.getUTCMinutes(), 2); }
+  function getJSON(u) { return fetch(u).then(function (r) { if (!r.ok) throw new Error("radar " + r.status); return r.json(); }); }
+  function tileURL(f) {
+    return (f.kind === "radar"
+      ? IEM + "/c/tile.py/1.0.0/ridge::USCOMP-N0Q-" + stamp(f.time) + "/{z}/{x}/{y}.png"
+      : IEM + "/cache/tile.py/1.0.0/hrrr::REFD-F" + pad(f.minute, 4) + "-" + stamp(f.init) + "/{z}/{x}/{y}.png").replace(/^https:/, "wx:");
+  }
+
+  function setup() {
+    var p = window.Mane && window.Mane.getPlace();
+    if (!p) return;
+    if (!map) $("radar-when").textContent = "Loading the radar…";
+    loadLib().then(function () {
+      if (!map) {
+        // "wx://" tiles are fetched and redrawn in the calmer palette.
+        maplibregl.addProtocol("wx", function (params, ac) {
+          return window.ManeRadarStyle.restyledTile(params.url.replace(/^wx:/, "https:"), ac.signal).then(function (data) { return { data: data }; });
+        });
+        map = new maplibregl.Map({
+          container: "radar-map", style: "https://tiles.openfreemap.org/styles/dark",
+          center: [p.lon, p.lat], zoom: ZOOM, minZoom: 3, maxZoom: 10,
+          dragRotate: false, pitchWithRotate: false, touchPitch: false,
+          cooperativeGestures: matchMedia("(pointer: coarse)").matches,   // phones: one finger scrolls the page
+          attributionControl: false   // the credits sit under the map instead (.radar-credit in index.html)
+        });
+        map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-left");
+        var dot = document.createElement("div"); dot.className = "radar-here";
+        marker = new maplibregl.Marker({ element: dot }).setLngLat([p.lon, p.lat]).addTo(map);
+        place = p;
+        map.on("load", function () { ready = true; build(); });
+        return;
+      }
+      map.resize();
+      if (place.lat !== p.lat || place.lon !== p.lon) { place = p; map.jumpTo({ center: [p.lon, p.lat] }); marker.setLngLat([p.lon, p.lat]); }
+      if (ready && Date.now() - builtAt > REBUILD_MS) build(); else if (frames.length) play(true);
+    }).catch(fail);
+  }
+  function fail(e) {
+    play(false);
+    // Only a short, readable reason is shown (a browser that can't draw maps throws a long technical one).
+    var why = e && e.message && e.message.length < 60 && e.message.charAt(0) !== "{" ? " (" + e.message.replace(/[<>&]/g, "") + ")" : "";
+    $("radar-when").innerHTML = '<span class="radar-err">Radar isn\'t loading' + why +
+      '.</span> <button type="button" class="btn btn-small" id="radar-retry">Try again</button>';
+    $("radar-retry").onclick = function () { builtAt = 0; setup(); };
+  }
+
+  // One map layer per frame, all loaded up front and shown one at a time.
+  function build() {
+    if (building) return;
+    building = true;
+    Promise.all([getJSON(RADAR_META), getJSON(HRRR_META)]).then(function (r) {
+      play(false);
+      frames.forEach(function (f) { map.removeLayer(f.id); map.removeSource(f.id); });
+      var now = new Date(r[0].meta.valid), init = new Date(r[1].model_init_utc), M = 60000, q15 = 15 * M;
+      frames = [{ kind: "radar", time: now }];
+      // The newest hourly HRRR run, every 15 minutes to its 18-hour end. It's 1¾-2¾ hours old by the time
+      // it's published, so that end is about 15¼-16¼ hours from now.
+      for (var t = Math.ceil((+now + 1) / q15) * q15, end = +init + 1080 * M; t <= end; t += q15)
+        frames.push({ kind: "fc", time: new Date(t), init: init, minute: (t - init) / M });
+      // Under the first label layer, so town and road names stay readable on top of the rain.
+      var below = (map.getStyle().layers.find(function (l) { return l.type === "symbol"; }) || {}).id;
+      var stampNow = Date.now();
+      frames.forEach(function (f, i) {
+        f.id = "radar-" + stampNow + "-" + i;
+        f.offset = Math.round((f.time - now) / M);
+        map.addSource(f.id, { type: "raster", tiles: [tileURL(f)], tileSize: 256, maxzoom: 10 });
+        map.addLayer({ id: f.id, type: "raster", source: f.id,
+          paint: { "raster-opacity": 0, "raster-fade-duration": 0, "raster-opacity-transition": { duration: 0 } } }, below);
+      });
+      builtAt = Date.now();
+      ticks();
+      idx = 0;
+      show(0);
+      if (card.open && document.visibilityState === "visible") play(true, 600);
+    }).catch(fail).then(function () { building = false; });
+  }
+
+  function ticks() {
+    var total = frames[frames.length - 1].offset, s = $("radar-slider");
+    s.min = 0; s.max = total; s.step = 1;
+    var marks = [[0, "Now", "now"]];
+    [3, 6, 9, 12, 15].forEach(function (h) { if (h * 60 < total - 150) marks.push([h * 60, "+" + h + " h", h % 6 ? "mid" : ""]); });
+    marks.push([total, "+" + Math.round(total / 60) + " h", ""]);
+    $("radar-ticks").innerHTML = marks.map(function (m) { return '<span class="' + m[2] + '" style="left:' + (m[0] / total * 100) + '%">' + m[1] + "</span>"; }).join("");
+  }
+
+  function setOpacity(f, v, ms) {
+    map.setPaintProperty(f.id, "raster-opacity-transition", { duration: ms || 0, delay: 0 });
+    map.setPaintProperty(f.id, "raster-opacity", v);
+  }
+  // wrap: the jump from the last frame back to Now gets a short crossfade instead of a snap.
+  function show(i, wrap) {
+    var old = frames[idx], f = frames[i];
+    if (old !== f) {
+      if (wrap) { setOpacity(old, 0, WRAP_FADE); setOpacity(f, 0); setOpacity(f, 1, WRAP_FADE); }
+      else { setOpacity(old, 0); setOpacity(f, 1); }
+    } else setOpacity(f, 1);
+    idx = i;
+    $("radar-slider").value = f.offset;
+    var m = f.offset, rel = m === 0 ? "Now" : m < 60 ? "+" + m + " min" : "+" + String(Math.round(m / 6) / 10).replace(/\.0$/, "") + " h";
+    $("radar-when").innerHTML = "<b>" + clock(+f.time, true) + "</b> · " + rel +
+      (f.kind === "radar" ? ' <span class="radar-tag is-radar">Radar</span>' : ' <span class="radar-tag">Forecast</span>');
+  }
+
+  function loaded(i) { return map.isSourceLoaded(frames[i].id); }
+  function step() {
+    var next = idx + 1 >= frames.length ? 0 : idx + 1;
+    if (!loaded(next)) { timer = setTimeout(step, 60); return; }   // tiles not in yet: check again shortly
+    show(next, next === 0);
+    timer = setTimeout(step, next === 0 ? WRAP_FADE + HOLD_START : next === frames.length - 1 ? HOLD_END : STEP);
+  }
+  function play(on, delay) {
+    clearTimeout(timer); timer = null;
+    if (on && frames.length) timer = setTimeout(step, delay || STEP);
+    var b = $("radar-play");
+    b.innerHTML = timer ? '<i class="bi bi-pause-fill" aria-hidden="true"></i>' : '<i class="bi bi-play-fill" aria-hidden="true"></i>';
+    b.setAttribute("aria-label", timer ? "Pause" : "Play");
+  }
+  $("radar-play").addEventListener("click", function () { play(!timer); });
+  // The slider runs in minutes, so every hour is the same width on it.
+  $("radar-slider").addEventListener("input", function () {
+    if (!frames.length) return;
+    play(false);
+    var v = +this.value, i = 0;
+    while (i + 1 < frames.length && frames[i + 1].offset <= v) i++;
+    if (i !== idx) show(i);
+  });
+  card.addEventListener("toggle", function () { if (card.open) setup(); else play(false); });
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState !== "visible") play(false);
+    else if (card.open && map) setup();
+  });
+  $("radar-legend").style.background = window.ManeRadarStyle ? window.ManeRadarStyle.legend() : "";
+
+  // ---------- the radar part of Mikey's settings ----------
+  var dlg = $("mikey-settings"), draft = null, sel = $("radar-chance");
+  if (dlg && sel) {
+    document.addEventListener("click", function (e) {
+      if (!e.target.closest || !e.target.closest("[data-open-settings]")) return;
+      draft = clean(S); sel.value = String(draft.chance);
+    });
+    sel.addEventListener("change", function () { if (draft) draft.chance = +sel.value; });
+    var reset = $("mikey-settings-reset");
+    if (reset) reset.addEventListener("click", function () { draft = clean({}); sel.value = String(draft.chance); });
+    dlg.addEventListener("close", function () {
+      if (dlg.returnValue === "save" && draft) { S = clean(draft); write(S); wasWet = null; render(); }
+      draft = null;
+    });
+  }
+
+  window.ManeRadar = { render: function (ctx) { CTX = ctx; render(); } };
+})();
