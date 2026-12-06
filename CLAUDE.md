@@ -44,8 +44,8 @@ a weather page for Mikey the gray Holsteiner's barn, made for the family.
   Iowa Environmental Mesonet's tile service, on an OpenFreeMap dark map (MapLibre from cdnjs, loaded
   only when the card opens). No keys. Each tile's colours are IEM's N0Q scale, so `radar_style.js`
   reads back the dBZ, drops echoes below 8 dBZ and redraws them in the site's palette. The card opens
-  and moves under the blanket card when the NWS hourly chance reaches Mikey's radar setting (default
-  20%, `maneforecast.radar.v1`) within 16 hours; otherwise it's a one-line drop-down after the week.
+  when the NWS hourly chance reaches Mikey's radar setting (default 20%, `maneforecast.radar.v1`)
+  within 16 hours; otherwise it's a one-line drop-down. It always sits under the blanket card.
 - Personal site: no outbound links beyond the footer's data credits; `noindex` keeps it out of search.
 - Naming: lowercase words joined by underscores. Design: gateopenerguide palette (navy +
   `#5cb8ff`), Fraunces headings, Inter body; phones get one row per day, nothing scrolls sideways.
