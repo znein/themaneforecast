@@ -1,8 +1,8 @@
 // Radar card: the latest NWS radar mosaic, then the HRRR model's simulated radar every 15 minutes to the
 // end of its newest run (about 16 hours ahead), animated on a map around Mikey's spot.
 // When the NWS hourly chance of rain or snow reaches the chance in Mikey's settings (default 20%) within
-// those hours, the card moves up under the blanket card and opens. Otherwise it's a one-line drop-down
-// lower on the page, and nothing (map library, tiles) loads until it's opened.
+// those hours, the card opens by itself. Otherwise it's a one-line drop-down, and nothing (map library,
+// tiles) loads until it's opened. It always sits under the blanket card.
 // Tiles: Iowa Environmental Mesonet (radar + HRRR), redrawn by radar_style.js. Map: OpenFreeMap. No keys.
 (function () {
   "use strict";
@@ -52,9 +52,6 @@
     var o = outlook();
     if (!o) { section.hidden = true; return; }
     section.hidden = false;
-    // Up under the blanket card when it's wet, down after the week when it's dry.
-    var anchor = o.wet ? $("blanket-section") : $("forecast");
-    if (anchor && anchor.nextElementSibling !== section) anchor.after(section);
     section.classList.toggle("is-wet", o.wet);
     $("radar-icon").className = "bi bi-" + (o.wet ? (o.word === "Snow" ? "cloud-snow" : "cloud-rain") : "broadcast");
     // The weekday is added only when the rain is more than 12 hours off ("from about 3 AM" at 10 PM).
@@ -84,7 +81,16 @@
   var map = null, ready = false, marker = null, place = null, frames = [], idx = 0, timer = null, builtAt = 0, building = false;
   function pad(n, w) { n = String(n); while (n.length < w) n = "0" + n; return n; }
   function stamp(d) { return d.getUTCFullYear() + pad(d.getUTCMonth() + 1, 2) + pad(d.getUTCDate(), 2) + pad(d.getUTCHours(), 2) + pad(d.getUTCMinutes(), 2); }
-  function getJSON(u) { return fetch(u).then(function (r) { if (!r.ok) throw new Error("radar " + r.status); return r.json(); }); }
+  // IEM's lists of the newest frames. A request that hangs is dropped after 10 seconds, and any failure
+  // is marked as IEM's, so the card can say which service is down.
+  var TIMEOUT_MS = 10e3, RETRY_MS = 2 * 60e3, retryTimer = null;
+  function getJSON(u) {
+    var ac = new AbortController(), t = setTimeout(function () { ac.abort(); }, TIMEOUT_MS);
+    return fetch(u, { signal: ac.signal })
+      .then(function (r) { if (!r.ok) throw new Error("radar " + r.status); return r.json(); })
+      .catch(function () { var e = new Error("IEM isn't answering"); e.iem = true; throw e; })
+      .finally(function () { clearTimeout(t); });
+  }
   function tileURL(f) {
     return (f.kind === "radar"
       ? IEM + "/c/tile.py/1.0.0/ridge::USCOMP-N0Q-" + stamp(f.time) + "/{z}/{x}/{y}.png"
@@ -106,13 +112,14 @@
           center: [p.lon, p.lat], zoom: ZOOM, minZoom: 3, maxZoom: 10,
           dragRotate: false, pitchWithRotate: false, touchPitch: false,
           cooperativeGestures: matchMedia("(pointer: coarse)").matches,   // phones: one finger scrolls the page
-          attributionControl: false   // the credits sit under the map instead (.radar-credit in index.html)
+          attributionControl: false   // the radar and map are credited in the page footer
         });
         map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-left");
         var dot = document.createElement("div"); dot.className = "radar-here";
         marker = new maplibregl.Marker({ element: dot }).setLngLat([p.lon, p.lat]).addTo(map);
         place = p;
         map.on("load", function () { ready = true; build(); });
+        map.on("error", function (e) { if (!ready) fail(e && e.error); });   // the base map didn't load (tile errors later are ignored)
         return;
       }
       map.resize();
@@ -120,13 +127,22 @@
       if (ready && Date.now() - builtAt > REBUILD_MS) build(); else if (frames.length) play(true);
     }).catch(fail);
   }
+  // Says which part failed, and tries again every 2 minutes while the card is open and on screen.
   function fail(e) {
     play(false);
-    // Only a short, readable reason is shown (a browser that can't draw maps throws a long technical one).
-    var why = e && e.message && e.message.length < 60 && e.message.charAt(0) !== "{" ? " (" + e.message.replace(/[<>&]/g, "") + ")" : "";
-    $("radar-when").innerHTML = '<span class="radar-err">Radar isn\'t loading' + why +
-      '.</span> <button type="button" class="btn btn-small" id="radar-retry">Try again</button>';
-    $("radar-retry").onclick = function () { builtAt = 0; setup(); };
+    clearTimeout(retryTimer);
+    var what = e && e.iem ? "The radar service (Iowa State) isn't answering right now." : "The radar map didn't load.";
+    $("radar-when").innerHTML = '<span class="radar-err">' + what + "</span> Trying again every 2 minutes. " +
+      '<button type="button" class="btn btn-small" id="radar-retry">Try now</button>';
+    $("radar-retry").onclick = retry;
+    retryTimer = setTimeout(function () { if (card.open && document.visibilityState === "visible") retry(); }, RETRY_MS);
+  }
+  function retry() {
+    clearTimeout(retryTimer);
+    if (map && !ready) { map.remove(); map = null; }   // the map itself never loaded: start it over
+    builtAt = 0;
+    $("radar-when").textContent = "Trying again…";
+    setup();
   }
 
   // One map layer per frame, all loaded up front and shown one at a time.
@@ -153,6 +169,7 @@
           paint: { "raster-opacity": 0, "raster-fade-duration": 0, "raster-opacity-transition": { duration: 0 } } }, below);
       });
       builtAt = Date.now();
+      clearTimeout(retryTimer);
       ticks();
       idx = 0;
       show(0);
