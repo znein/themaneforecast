@@ -119,7 +119,7 @@
       src.textContent = "Only Open-Meteo tonight: the National Weather Service forecast " + (bundle.nwsHourly ? "doesn't reach this night yet." : "didn't load.");
     } else if (lo !== ln) {
       src.className = "blanket-sources warn";
-      src.innerHTML = "<b>The forecasts disagree.</b> Open-Meteo says " + N.LEVELS[lo].name.toLowerCase() + ", the NWS says " + N.LEVELS[ln].name.toLowerCase() + ". This goes with the colder one. Worth a look again this evening.";
+      src.innerHTML = "<b>The forecasts disagree.</b> Open-Meteo says " + N.LEVELS[lo].name.toLowerCase() + ", the NWS says " + N.LEVELS[ln].name.toLowerCase() + ".<br>This goes with the colder one. Worth a look again this evening.";
     } else if (n0.gap > 5) {
       src.className = "blanket-sources warn";
       src.textContent = "The forecasts are " + r(n0.gap) + "° apart on the coldest feels-like, but both point to the same blanket.";
@@ -168,12 +168,12 @@
       var limit = N.MAX_OK[S.coat][c0.level] + S.offset, name = L.name.toLowerCase();
       var cool = rows.filter(function (x) { return x.temp <= limit; })[0];
       if (at.temp <= limit)
-        text += "<b>Put it on at " + clockOf(S.blanket_hour) + " as usual.</b> The " + name + " is for the low, and " + at.temp + "°F is still comfortable in it (up to " + limit + "°F).";
+        text += "<b>Put it on at " + clockOf(S.blanket_hour) + " as usual.</b><br>The " + name + " is for the low, and " + at.temp + "°F is still comfortable in it (up to " + limit + "°F).";
       else if (at.temp <= limit + 5)
-        text += "<b>Fine to put it on at " + clockOf(S.blanket_hour) + ".</b> It's a little warm for a " + name + " at first" + (cool ? ", but it's down to " + limit + "°F by " + cool.time.toLowerCase() : "") + " and keeps cooling toward the low.";
+        text += "<b>Fine to put it on at " + clockOf(S.blanket_hour) + ".</b><br>It's a little warm for a " + name + " at first" + (cool ? ", but it's down to " + limit + "°F by " + cool.time.toLowerCase() : "") + " and keeps cooling toward the low.";
       else
         text += "<b>It's warm at " + clockOf(S.blanket_hour) + " for a " + name + "</b> (comfortable up to " + limit + "°F)." +
-          (cool ? " If someone's at the barn later, put it on around " + cool.time.toLowerCase() + ". If " + clockOf(S.blanket_hour) + " is the only visit, it's still the right blanket for the night." : "");
+          (cool ? "<br>If someone's at the barn later, put it on around " + cool.time.toLowerCase() + ". If " + clockOf(S.blanket_hour) + " is the only visit, it's still the right blanket for the night." : "");
     }
     box.innerHTML = text;
     box.hidden = false;
