@@ -486,6 +486,13 @@ nav a:hover { color: var(--text); }
 .radar-tag { display: inline-block; font-size: 11px; line-height: 18px; padding: 0 8px; margin-left: 4px; border-radius: 999px; color: var(--sun); border: 1px solid rgba(255, 179, 71, .5); }
 .radar-tag.is-radar { color: var(--accent); border-color: rgba(var(--accent-rgb), .5); }
 .radar-err { color: #ff7a90; }
+.radar-backup { display: flex; align-items: flex-start; gap: 10px; margin: 0 0 10px; padding: 10px 12px; border-radius: 12px;
+  background: rgba(255, 179, 71, .08); border: 1px solid rgba(255, 179, 71, .35); font-size: 13px; }
+.radar-backup[hidden] { display: none; }
+.radar-backup p { margin: 0; }
+.radar-backup b { color: var(--sun); font-weight: 600; }
+.radar-backup span { color: var(--muted); }
+.radar-backup .btn { margin-left: auto; flex: none; }
 .radar-map { height: 400px; border-radius: 12px; overflow: hidden; background: #0e1520; }
 .radar-here { width: 14px; height: 14px; border-radius: 50%; background: #fff; border: 3px solid var(--accent); box-shadow: 0 0 0 4px rgba(var(--accent-rgb), .3); }
 .radar-controls { display: flex; align-items: center; gap: 12px; margin-top: 12px; }

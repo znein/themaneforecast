@@ -4,6 +4,8 @@
 // those hours, the card opens by itself. Otherwise it's a one-line drop-down, and nothing (map library,
 // tiles) loads until it's opened. It always sits under the blanket card.
 // Tiles: Iowa Environmental Mesonet (radar + HRRR), redrawn by radar_style.js. Map: OpenFreeMap. No keys.
+// When IEM doesn't answer, the card loops NOAA's radar for the last 2 hours instead (all NOAA keeps; no
+// forecast), redrawn the same way, and checks IEM every 2 minutes so it switches back by itself.
 (function () {
   "use strict";
   var section = document.getElementById("radar-section"), card = document.getElementById("radar");
@@ -11,6 +13,9 @@
   var $ = function (id) { return document.getElementById(id); };
   var IEM = "https://mesonet.agron.iastate.edu", HRRR_META = IEM + "/data/gis/images/4326/hrrr/refd_1080.json";
   var RADAR_META = IEM + "/data/gis/images/4326/USCOMP/n0q_0.json";
+  var NOAA = "https://opengeo.ncep.noaa.gov/geoserver/conus/conus_bref_qcd/ows";
+  var NOAA_BACK = 120, NOAA_EVERY = 5.5;   // minutes of NOAA radar shown, and the least gap between its frames
+  var NOAA_STEP = 200;                      // ms per NOAA frame: a little slower, so the rain's direction is easy to follow
   var MAPLIBRE = "https://cdnjs.cloudflare.com/ajax/libs/maplibre-gl/5.6.0/maplibre-gl.min";
   var KEY = "maneforecast.radar.v1", DEFAULTS = { chance: 20 }, CHANCES = [10, 20, 30, 40, 50];
   var AHEAD_H = 16;        // hours of forecast checked for rain: about where the 15-minute frames end
@@ -78,20 +83,25 @@
     return lib;
   }
 
-  var map = null, ready = false, marker = null, place = null, frames = [], idx = 0, timer = null, builtAt = 0, building = false;
+  var map = null, ready = false, backup = false, marker = null, place = null, frames = [], idx = 0, timer = null, builtAt = 0, building = false;
   function pad(n, w) { n = String(n); while (n.length < w) n = "0" + n; return n; }
   function stamp(d) { return d.getUTCFullYear() + pad(d.getUTCMonth() + 1, 2) + pad(d.getUTCDate(), 2) + pad(d.getUTCHours(), 2) + pad(d.getUTCMinutes(), 2); }
   // IEM's lists of the newest frames. A request that hangs is dropped after 10 seconds, and any failure
   // is marked as IEM's, so the card can say which service is down.
   var TIMEOUT_MS = 10e3, RETRY_MS = 2 * 60e3, retryTimer = null;
-  function getJSON(u) {
+  function get(u, json) {
     var ac = new AbortController(), t = setTimeout(function () { ac.abort(); }, TIMEOUT_MS);
     return fetch(u, { signal: ac.signal })
-      .then(function (r) { if (!r.ok) throw new Error("radar " + r.status); return r.json(); })
-      .catch(function () { var e = new Error("IEM isn't answering"); e.iem = true; throw e; })
+      .then(function (r) { if (!r.ok) throw new Error("radar " + r.status); return json ? r.json() : r.text(); })
       .finally(function () { clearTimeout(t); });
   }
+  function getJSON(u) {
+    return get(u, true).catch(function () { var e = new Error("IEM isn't answering"); e.iem = true; throw e; });
+  }
   function tileURL(f) {
+    if (f.kind === "noaa")
+      return (NOAA + "?service=WMS&version=1.3.0&request=GetMap&layers=conus_bref_qcd&styles=&format=image/png&transparent=true" +
+        "&crs=EPSG:3857&width=256&height=256&bbox={bbox-epsg-3857}&time=" + f.iso).replace(/^https:/, "noaa:");
     return (f.kind === "radar"
       ? IEM + "/c/tile.py/1.0.0/ridge::USCOMP-N0Q-" + stamp(f.time) + "/{z}/{x}/{y}.png"
       : IEM + "/cache/tile.py/1.0.0/hrrr::REFD-F" + pad(f.minute, 4) + "-" + stamp(f.init) + "/{z}/{x}/{y}.png").replace(/^https:/, "wx:");
@@ -106,6 +116,11 @@
         // "wx://" tiles are fetched and redrawn in the calmer palette.
         maplibregl.addProtocol("wx", function (params, ac) {
           return window.ManeRadarStyle.restyledTile(params.url.replace(/^wx:/, "https:"), ac.signal).then(function (data) { return { data: data }; });
+        });
+        // "noaa://" tiles are NOAA's colours, decoded back to dBZ and redrawn the same way.
+        maplibregl.addProtocol("noaa", function (params, ac) {
+          var S = window.ManeRadarStyle;
+          return S.restyledTile(params.url.replace(/^noaa:/, "https:"), ac.signal, S.noaaDbz).then(function (data) { return { data: data }; });
         });
         map = new maplibregl.Map({
           container: "radar-map", style: "https://tiles.openfreemap.org/styles/dark",
@@ -131,6 +146,7 @@
   function fail(e) {
     play(false);
     clearTimeout(retryTimer);
+    backup = false; $("radar-backup").hidden = true;
     var what = e && e.iem ? "The radar service (Iowa State) isn't answering right now." : "The radar map didn't load.";
     $("radar-when").innerHTML = '<span class="radar-err">' + what + "</span> Trying again every 2 minutes. " +
       '<button type="button" class="btn btn-small" id="radar-retry">Try now</button>';
@@ -141,23 +157,70 @@
     clearTimeout(retryTimer);
     if (map && !ready) { map.remove(); map = null; }   // the map itself never loaded: start it over
     builtAt = 0;
+    if (backup) { probe(true); return; }
     $("radar-when").textContent = "Trying again…";
     setup();
   }
+  // On NOAA's radar: ask IEM every 2 minutes (only its small frame list) and switch back once it answers.
+  // The NOAA loop itself is refreshed every 10 minutes like the IEM one.
+  function probe(now) {
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(function () {
+      if (!backup) return;
+      if (!card.open || document.visibilityState !== "visible") { probe(); return; }
+      var b = $("radar-backup-retry"); if (b) b.textContent = "Trying…";
+      getJSON(RADAR_META).then(function () { build(); }, function () { if (b) b.textContent = "Try now"; probe(); });
+    }, now ? 0 : RETRY_MS);
+  }
+  function setBackup(on) {
+    backup = on;
+    $("radar-backup").hidden = !on;
+    if (!on) return;
+    $("radar-backup-retry").textContent = "Try now";
+    $("radar-backup-retry").onclick = function () { probe(true); };
+    probe();
+  }
 
-  // One map layer per frame, all loaded up front and shown one at a time.
+  var M = 60000;
+  // IEM: the newest radar, then the newest hourly HRRR run every 15 minutes to its 18-hour end. That run
+  // is 1¾-2¾ hours old by the time it's published, so the end is about 15¼-16¼ hours from now.
+  function iemFrames() {
+    return Promise.all([getJSON(RADAR_META), getJSON(HRRR_META)]).then(function (r) {
+      var now = new Date(r[0].meta.valid), init = new Date(r[1].model_init_utc), q15 = 15 * M, list = [{ kind: "radar", time: now }];
+      for (var t = Math.ceil((+now + 1) / q15) * q15, end = +init + 1080 * M; t <= end; t += q15)
+        list.push({ kind: "fc", time: new Date(t), init: init, minute: (t - init) / M });
+      return list;
+    });
+  }
+  // NOAA: the scans it lists (about every 2 minutes for 2 hours), thinned to one every 6 minutes or so,
+  // ending on the newest.
+  function noaaFrames() {
+    return get(NOAA + "?service=WMS&version=1.3.0&request=GetCapabilities").then(function (xml) {
+      var m = xml.match(/<Dimension name="time"[^>]*>([^<]+)/);
+      var times = m ? m[1].split(",").map(function (x) { return x.trim(); }).filter(Boolean) : [];
+      if (!times.length) throw new Error("no NOAA times");
+      var last = new Date(times[times.length - 1]), list = [], prev = Infinity;
+      for (var i = times.length - 1; i >= 0; i--) {
+        var t = new Date(times[i]);
+        if (last - t > NOAA_BACK * M + 5 * M) break;
+        if (prev - t >= NOAA_EVERY * M) { list.unshift({ kind: "noaa", time: t, iso: times[i] }); prev = +t; }
+      }
+      return list;
+    });
+  }
+
+  // One map layer per frame, all loaded up front and shown one at a time. IEM first; NOAA if it's down.
   function build() {
     if (building) return;
     building = true;
-    Promise.all([getJSON(RADAR_META), getJSON(HRRR_META)]).then(function (r) {
+    iemFrames().then(function (list) { return [list, false]; }, function (e) {
+      if (!e.iem) throw e;
+      return noaaFrames().then(function (list) { return [list, true]; }, function () { throw e; });
+    }).then(function (r) {
       play(false);
       frames.forEach(function (f) { map.removeLayer(f.id); map.removeSource(f.id); });
-      var now = new Date(r[0].meta.valid), init = new Date(r[1].model_init_utc), M = 60000, q15 = 15 * M;
-      frames = [{ kind: "radar", time: now }];
-      // The newest hourly HRRR run, every 15 minutes to its 18-hour end. It's 1¾-2¾ hours old by the time
-      // it's published, so that end is about 15¼-16¼ hours from now.
-      for (var t = Math.ceil((+now + 1) / q15) * q15, end = +init + 1080 * M; t <= end; t += q15)
-        frames.push({ kind: "fc", time: new Date(t), init: init, minute: (t - init) / M });
+      frames = r[0];
+      var now = r[1] ? frames[frames.length - 1].time : frames[0].time;   // "Now" is the newest radar scan
       // Under the first label layer, so town and road names stay readable on top of the rain.
       var below = (map.getStyle().layers.find(function (l) { return l.type === "symbol"; }) || {}).id;
       var stampNow = Date.now();
@@ -170,6 +233,7 @@
       });
       builtAt = Date.now();
       clearTimeout(retryTimer);
+      setBackup(r[1]);
       ticks();
       idx = 0;
       show(0);
@@ -178,12 +242,24 @@
   }
 
   function ticks() {
-    var total = frames[frames.length - 1].offset, s = $("radar-slider");
-    s.min = 0; s.max = total; s.step = 1;
-    var marks = [[0, "Now", "now"]];
-    [3, 6, 9, 12, 15].forEach(function (h) { if (h * 60 < total - 150) marks.push([h * 60, "+" + h + " h", h % 6 ? "mid" : ""]); });
-    marks.push([total, "+" + Math.round(total / 60) + " h", ""]);
-    $("radar-ticks").innerHTML = marks.map(function (m) { return '<span class="' + m[2] + '" style="left:' + (m[0] / total * 100) + '%">' + m[1] + "</span>"; }).join("");
+    var lo = frames[0].offset, hi = frames[frames.length - 1].offset, span = hi - lo || 1, s = $("radar-slider"), marks;
+    s.min = lo; s.max = hi; s.step = 1;
+    if (backup) {   // NOAA: the past 2 hours, ending at Now
+      marks = [[lo, ago(lo), ""]];
+      if (lo < -90) marks.push([-60, "−1 h", "mid"]);
+      marks.push([0, "Now", "now"]);
+    } else {
+      marks = [[0, "Now", "now"]];
+      [3, 6, 9, 12, 15].forEach(function (h) { if (h * 60 < hi - 150) marks.push([h * 60, "+" + h + " h", h % 6 ? "mid" : ""]); });
+      marks.push([hi, "+" + Math.round(hi / 60) + " h", ""]);
+    }
+    $("radar-ticks").innerHTML = marks.map(function (m) { return '<span class="' + m[2] + '" style="left:' + ((m[0] - lo) / span * 100) + '%">' + m[1] + "</span>"; }).join("");
+  }
+  // -95 -> "−1 h 35 min", -40 -> "−40 min", -120 -> "−2 h"
+  function ago(m) {
+    m = -m;
+    var h = Math.floor(m / 60), r = m % 60;
+    return "−" + (h ? h + " h" + (r ? " " + r + " min" : "") : r + " min");
   }
 
   function setOpacity(f, v, ms) {
@@ -199,9 +275,10 @@
     } else setOpacity(f, 1);
     idx = i;
     $("radar-slider").value = f.offset;
-    var m = f.offset, rel = m === 0 ? "Now" : m < 60 ? "+" + m + " min" : "+" + String(Math.round(m / 6) / 10).replace(/\.0$/, "") + " h";
+    var m = f.offset, rel = m === 0 ? "Now" : m < 0 ? ago(m) : m < 60 ? "+" + m + " min" : "+" + String(Math.round(m / 6) / 10).replace(/\.0$/, "") + " h";
     $("radar-when").innerHTML = "<b>" + clock(+f.time, true) + "</b> · " + rel +
-      (f.kind === "radar" ? ' <span class="radar-tag is-radar">Radar</span>' : ' <span class="radar-tag">Forecast</span>');
+      (f.kind === "fc" ? ' <span class="radar-tag">Forecast</span>'
+        : ' <span class="radar-tag is-radar">' + (f.kind === "noaa" ? "NOAA radar" : "Radar") + "</span>");
   }
 
   function loaded(i) { return map.isSourceLoaded(frames[i].id); }
@@ -209,7 +286,7 @@
     var next = idx + 1 >= frames.length ? 0 : idx + 1;
     if (!loaded(next)) { timer = setTimeout(step, 60); return; }   // tiles not in yet: check again shortly
     show(next, next === 0);
-    timer = setTimeout(step, next === 0 ? WRAP_FADE + HOLD_START : next === frames.length - 1 ? HOLD_END : STEP);
+    timer = setTimeout(step, next === 0 ? WRAP_FADE + HOLD_START : next === frames.length - 1 ? HOLD_END : backup ? NOAA_STEP : STEP);
   }
   function play(on, delay) {
     clearTimeout(timer); timer = null;
