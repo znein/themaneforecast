@@ -104,6 +104,12 @@
             <i class="bi bi-chevron-down radar-chev" aria-hidden="true"></i>
           </summary>
           <div class="radar-body">
+            <div class="radar-backup" id="radar-backup" hidden>
+              <p><b>Showing NOAA's radar while Iowa State is down.</b><br>
+                <span>The last 2 hours only, so you can see which way the rain is moving.<br>
+                Forecast frames come back when Iowa State does. Trying again every 2 minutes.</span></p>
+              <button type="button" class="btn btn-small" id="radar-backup-retry">Try now</button>
+            </div>
             <p class="radar-when" id="radar-when" aria-live="polite"></p>
             <div class="radar-map" id="radar-map"></div>
             <div class="radar-controls">
@@ -212,7 +218,7 @@
   <footer class="site-footer">
     <div class="wrap footer-inner">
       <span>Team Mikey · made with hay and love for Mom</span>
-      <span>Forecasts from the <a href="https://www.weather.gov/" target="_blank" rel="noopener">National Weather Service</a> and <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>. Radar from the <a href="https://mesonet.agron.iastate.edu/" target="_blank" rel="noopener">Iowa Environmental Mesonet</a>, map by <a href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a>, <a href="https://openmaptiles.org/" target="_blank" rel="noopener">© OpenMapTiles</a> and <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>.</span>
+      <span>Forecasts from the <a href="https://www.weather.gov/" target="_blank" rel="noopener">National Weather Service</a> and <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>. Radar from the <a href="https://mesonet.agron.iastate.edu/" target="_blank" rel="noopener">Iowa Environmental Mesonet</a> (or <a href="https://www.noaa.gov/" target="_blank" rel="noopener">NOAA</a> while it's down), map by <a href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a>, <a href="https://openmaptiles.org/" target="_blank" rel="noopener">© OpenMapTiles</a> and <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>.</span>
     </div>
   </footer>
 

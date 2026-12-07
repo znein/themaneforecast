@@ -46,6 +46,10 @@ a weather page for Mikey the gray Holsteiner's barn, made for the family.
   reads back the dBZ, drops echoes below 8 dBZ and redraws them in the site's palette. The card opens
   when the NWS hourly chance reaches Mikey's radar setting (default 20%, `maneforecast.radar.v1`)
   within 16 hours; otherwise it's a one-line drop-down. It always sits under the blanket card.
+  If IEM doesn't answer, the card loops NOAA's radar (opengeo `conus_bref_qcd` WMS) for the last 2 hours,
+  all NOAA keeps, with no forecast; `radar_style.js` decodes NOAA's colours (legend strip, with the
+  orange band placed by its green value) and redraws them the same way. It checks IEM every 2 minutes
+  and switches back by itself.
 - Personal site: no outbound links beyond the footer's data credits; `noindex` keeps it out of search.
 - Naming: lowercase words joined by underscores. Design: gateopenerguide palette (navy +
   `#5cb8ff`), Fraunces headings, Inter body; phones get one row per day, nothing scrolls sideways.
