@@ -48,12 +48,20 @@ a weather page for Mikey the gray Holsteiner's barn, made for the family.
   8 dBZ and redraws them in the site's palette. The card opens when the NWS hourly chance reaches
   Mikey's radar setting (default 20%, `maneforecast.radar.v1`) within 16 hours; otherwise it's a
   one-line drop-down. It always sits under the blanket card.
-  Tiles go through a queue (frames nearest Now first, 6 requests at a time per service, one retry,
-  20 s timeout) because a busy IEM drops tiles when every frame is asked for at once (Jan 2027 storm:
-  patchwork squares, empty frames). Finished tiles are kept in memory until the next rebuild; at each
-  loop wrap, frames with missing squares ask again (5 rounds), and frames with half or more missing
-  are skipped, with a note. If IEM doesn't answer there's no forecast (NOAA alone, checks IEM every
-  2 minutes); if NOAA doesn't answer, IEM's latest radar scan is Now.
+  Tiles go through a queue because a busy IEM drops tiles when every frame is asked for at once
+  (Jan 2027 storm: patchwork squares, empty frames). MapLibre's own limit (16 requests, in frame
+  order) is raised with `setMaxParallelImageRequests` so the queue picks the order: frames nearest Now
+  first, 6 requests at a time per service, 20 s timeout. A failed tile waits and is asked for again
+  (1.5, 5, 15, 30, 60 s) without holding a slot, then gives up. The loop plays only frames that are
+  ready (all tiles in) and picks up the rest as they fill in; frames with half or more given up are
+  skipped. While playing, each frame crossfades into the next over the step (the new frame fades in
+  on top, the old drops out under it, so no see-through dip); dragging the slider snaps. A note under the time says what's loading, filling in, or (after the last try) that the
+  server is overloaded, with Try again. If IEM doesn't answer there's no forecast (NOAA alone, checks
+  IEM every 2 minutes); if NOAA doesn't answer, IEM's latest radar scan is Now.
+- Asset versions: `index.html` links `static/css` and `static/js` files as `?v=<8 hex of sha256>`, so
+  a deploy never mixes a new page with cached old scripts (Pages caches for 10 minutes). After
+  changing any of those files run `python3 scripts/version_assets.py --write`; without `--write` it
+  checks and exits 1 when a version is stale.
 - Personal site: no outbound links beyond the footer's data credits; `noindex` keeps it out of search.
 - Naming: lowercase words joined by underscores. Design: gateopenerguide palette (navy +
   `#5cb8ff`), Fraunces headings, Inter body; phones get one row per day, nothing scrolls sideways.
