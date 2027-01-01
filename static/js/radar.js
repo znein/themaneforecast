@@ -126,6 +126,8 @@
   // and the same tile loads when asked again, so it gets 3 at a time and a tile is never given up on:
   // after a failure or a 20 s hang it waits (WAITS, then every 30 s) and is asked for again, without
   // holding a slot. Waiting tiles stay put while the card is closed or the tab is hidden.
+  // IEM sends its 422 with "cache-control: public, max-age=300", so Cloudflare and the browser would hand
+  // the same error back for 5 minutes; a retry adds a changing retry= number so neither cache answers it.
   var LIMIT = { wx: 3, noaa: 6 }, TILE_MS = 20e3, WAITS = [1500, 3e3, 5e3, 10e3, 20e3, 30e3];
   var busy = { wx: 0, noaa: 0 }, queue = [], byId = {};
   function tileJob(svc, params, ac) {
@@ -153,7 +155,8 @@
     var S = window.ManeRadarStyle, ac = new AbortController(), stop = function () { ac.abort(); }, t = setTimeout(stop, TILE_MS);
     busy[j.svc]++; j.tries++;
     j.signal.addEventListener("abort", stop);
-    S.restyledTile(j.url, ac.signal, j.svc === "noaa" ? S.noaaDbz : undefined).then(function (data) {
+    var url = j.tries > 1 ? j.url + (j.url.indexOf("?") < 0 ? "?" : "&") + "retry=" + Date.now() : j.url;
+    S.restyledTile(url, ac.signal, j.svc === "noaa" ? S.noaaDbz : undefined).then(function (data) {
       finish(j, true); j.res({ data: data });
     }, function (e) {
       if (j.signal.aborted) { finish(j); j.rej(e); return; }
