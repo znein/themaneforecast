@@ -14,8 +14,11 @@
   var section = document.getElementById("radar-section"), card = document.getElementById("radar");
   if (!section || !card) return;
   var $ = function (id) { return document.getElementById(id); };
-  var IEM = "https://mesonet.agron.iastate.edu", HRRR_META = IEM + "/data/gis/images/4326/hrrr/refd_1080.json";
-  var RADAR_META = IEM + "/data/gis/images/4326/USCOMP/n0q_0.json";
+  // IEM answers at two addresses. mesonet.agron.iastate.edu hung during the Jan 2027 storm and sent tile
+  // requests on to iem.weather.im with a redirect that browsers reject (no CORS header on it), so
+  // iem.weather.im goes first. IEM is whichever last answered the frame list; tiles use the same one.
+  var IEM_HOSTS = ["https://iem.weather.im", "https://mesonet.agron.iastate.edu"], IEM = IEM_HOSTS[0];
+  var HRRR_META = "/data/gis/images/4326/hrrr/refd_1080.json", RADAR_META = "/data/gis/images/4326/USCOMP/n0q_0.json";
   var NOAA = "https://opengeo.ncep.noaa.gov/geoserver/conus/conus_bref_qcd/ows";
   var NOAA_BACK = 120, NOAA_EVERY = 5.5;   // minutes of NOAA radar shown, and the least gap between its frames
   var NOAA_STEP = 200;                      // ms per NOAA frame: a little slower, so the rain's direction is easy to follow
@@ -24,7 +27,6 @@
   var AHEAD_H = 16;        // hours of forecast checked for rain: about where the 15-minute frames end
   var STEP = 150;          // ms each frame stays up while playing
   var HOLD_START = 0, WRAP_FADE = STEP;   // no pause at the loop point: same rhythm as every other frame
-  // While playing, each frame crossfades into the next over the whole step, so the rain flows instead of jumping.
   var ZOOM = 5.5, REBUILD_MS = 10 * 60e3;                  // fetch new frames when these are older
 
   // ---------- setting (saved on this device) ----------
@@ -99,8 +101,12 @@
       .then(function (r) { if (!r.ok) throw new Error("radar " + r.status); return json ? r.json() : r.text(); })
       .finally(function () { clearTimeout(t); });
   }
-  function getJSON(u) {
-    return get(u, true).catch(function () { var e = new Error("IEM isn't answering"); e.iem = true; throw e; });
+  // path on IEM: the address that answered last first, then the other one.
+  function getJSON(path) {
+    var hosts = [IEM].concat(IEM_HOSTS.filter(function (h) { return h !== IEM; }));
+    return hosts.reduce(function (p, h) {
+      return p.catch(function () { return get(h + path, true).then(function (d) { IEM = h; return d; }); });
+    }, Promise.reject(new Error("start"))).catch(function () { var e = new Error("IEM isn't answering"); e.iem = true; throw e; });
   }
   // "#frame=<id>" tells the tile queue which frame a tile belongs to; it's cut off before fetching.
   function tileURL(f) {
@@ -375,21 +381,17 @@
     return "−" + (h ? h + " h" + (r ? " " + r + " min" : "") : r + " min");
   }
 
-  function setOpacity(f, v, ms, delay) {
-    map.setPaintProperty(f.id, "raster-opacity-transition", { duration: ms || 0, delay: delay || 0 });
+  function setOpacity(f, v, ms) {
+    map.setPaintProperty(f.id, "raster-opacity-transition", { duration: ms || 0, delay: 0 });
     map.setPaintProperty(f.id, "raster-opacity", v);
   }
-  // fade: ms to crossfade from the frame on screen (0 snaps, as when dragging the slider). Later frames
-  // are drawn above earlier ones, so going forward the new frame fades in on top and the old one drops
-  // out once it's covered; at the wrap (back to an earlier, lower frame) the old one fades out on top
-  // of it instead. Either way there's no see-through dip halfway.
-  function show(i, fade) {
+  // wrap: the jump from the last frame back to the start gets a short crossfade instead of a snap.
+  function show(i, wrap) {
     var old = frames[idx], f = frames[i];
-    if (old !== f && fade) {
-      if (i > idx) { setOpacity(f, 1, fade); setOpacity(old, 0, 0, fade); }
-      else { setOpacity(f, 1); setOpacity(old, 0, fade); }
-    } else if (old !== f) { setOpacity(old, 0); setOpacity(f, 1); }
-    else setOpacity(f, 1);
+    if (old !== f) {
+      if (wrap) { setOpacity(old, 0, WRAP_FADE); setOpacity(f, 0); setOpacity(f, 1, WRAP_FADE); }
+      else { setOpacity(old, 0); setOpacity(f, 1); }
+    } else setOpacity(f, 1);
     idx = i;
     $("radar-slider").value = f.offset;
     var m = f.offset, rel = m === 0 ? "Now" : m < 0 ? ago(m) : m < 60 ? "+" + m + " min" : "+" + String(Math.round(m / 6) / 10).replace(/\.0$/, "") + " h";
@@ -403,10 +405,10 @@
     var next = idx, n = 0;
     do { next = next + 1 >= frames.length ? 0 : next + 1; } while (!usable(frames[next]) && ++n < frames.length);
     if (n >= frames.length) { timer = setTimeout(step, 250); return; }   // nothing ready yet: look again shortly
-    var wrap = next <= idx, ms = wrap ? WRAP_FADE : backup ? NOAA_STEP : STEP;
-    show(next, ms);
+    var wrap = next <= idx;
+    show(next, wrap);
     note();
-    timer = setTimeout(step, wrap ? WRAP_FADE + HOLD_START : ms);
+    timer = setTimeout(step, wrap ? WRAP_FADE + HOLD_START : backup ? NOAA_STEP : STEP);
   }
   function play(on, delay) {
     clearTimeout(timer); timer = null;

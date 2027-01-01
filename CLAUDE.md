@@ -42,7 +42,8 @@ a weather page for Mikey the gray Holsteiner's barn, made for the family.
 - Radar card (`radar.js`, tiles redrawn by `radar_style.js`): NOAA's radar (opengeo `conus_bref_qcd`
   WMS) for the last 2 hours up to Now (its newest scan, a few minutes old), then the HRRR simulated
   radar every 15 minutes to the end of its newest run (about 16 hours ahead) from the Iowa
-  Environmental Mesonet's tile service, on an OpenFreeMap dark map (MapLibre from cdnjs, loaded only
+  Environmental Mesonet's tile service (iem.weather.im first, mesonet.agron.iastate.edu as fallback:
+  during the Jan 2027 storm the mesonet address hung and redirected tiles without a CORS header), on an OpenFreeMap dark map (MapLibre from cdnjs, loaded only
   when the card opens). No keys. `radar_style.js` reads each tile's colours back to dBZ (IEM's N0Q
   scale; NOAA's legend strip, with the orange band placed by its green value), drops echoes below
   8 dBZ and redraws them in the site's palette. The card opens when the NWS hourly chance reaches
@@ -54,8 +55,8 @@ a weather page for Mikey the gray Holsteiner's barn, made for the family.
   first, 6 requests at a time per service, 20 s timeout. A failed tile waits and is asked for again
   (1.5, 5, 15, 30, 60 s) without holding a slot, then gives up. The loop plays only frames that are
   ready (all tiles in) and picks up the rest as they fill in; frames with half or more given up are
-  skipped. While playing, each frame crossfades into the next over the step (the new frame fades in
-  on top, the old drops out under it, so no see-through dip); dragging the slider snaps. A note under the time says what's loading, filling in, or (after the last try) that the
+  skipped. Frames snap from one to the next (a crossfade on every step was tried and dropped: too
+  flashy); only the wrap back to the start gets a short fade. A note under the time says what's loading, filling in, or (after the last try) that the
   server is overloaded, with Try again. If IEM doesn't answer there's no forecast (NOAA alone, checks
   IEM every 2 minutes); if NOAA doesn't answer, IEM's latest radar scan is Now.
 - Asset versions: `index.html` links `static/css` and `static/js` files as `?v=<8 hex of sha256>`, so
