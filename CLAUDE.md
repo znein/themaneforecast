@@ -50,15 +50,18 @@ a weather page for Mikey the gray Holsteiner's barn, made for the family.
   Mikey's radar setting (default 20%, `maneforecast.radar.v1`) within 16 hours; otherwise it's a
   one-line drop-down. It always sits under the blanket card.
   Tiles go through a queue because a busy IEM drops tiles when every frame is asked for at once
-  (Jan 2027 storm: patchwork squares, empty frames). MapLibre's own limit (16 requests, in frame
-  order) is raised with `setMaxParallelImageRequests` so the queue picks the order: frames nearest Now
-  first, 6 requests at a time per service, 20 s timeout. A failed tile waits and is asked for again
-  (1.5, 5, 15, 30, 60 s) without holding a slot, then gives up. The loop plays only frames that are
-  ready (all tiles in) and picks up the rest as they fill in; frames with half or more given up are
-  skipped. Frames snap from one to the next (a crossfade on every step was tried and dropped: too
-  flashy); only the wrap back to the start gets a short fade. A note under the time says what's loading, filling in, or (after the last try) that the
-  server is overloaded, with Try again. If IEM doesn't answer there's no forecast (NOAA alone, checks
-  IEM every 2 minutes); if NOAA doesn't answer, IEM's latest radar scan is Now.
+  (Jan 2027 storm: patchwork squares, empty frames; iem.weather.im answers some requests with HTTP 422
+  when too many arrive together, and the same tile loads when asked again). MapLibre's own limit (16
+  requests, in frame order) is raised with `setMaxParallelImageRequests` so the queue picks the order:
+  frames nearest Now first, 3 requests at a time to IEM and 6 to NOAA, 20 s timeout. A failed tile is
+  never given up on: it waits (1.5, 3, 5, 10, 20 s, then every 30 s, paused while the card is closed
+  or the tab hidden) and is asked for again, without holding a slot. The loop plays only the radar up
+  to Now (NOAA's 2 hours) until every forecast frame is in, then runs to the end; mixing in a few
+  ready forecast frames made it jump from Now to +6 h and back. A note under the time counts the
+  forecast frames in. Frames snap from one to the next (a crossfade on every step was tried and
+  dropped: too flashy); only the wrap back to the start gets a short fade. If IEM doesn't answer
+  there's no forecast (NOAA alone, checks IEM every 2 minutes); if NOAA doesn't answer, IEM's latest
+  radar scan is Now.
 - Asset versions: `index.html` links `static/css` and `static/js` files as `?v=<8 hex of sha256>`, so
   a deploy never mixes a new page with cached old scripts (Pages caches for 10 minutes). After
   changing any of those files run `python3 scripts/version_assets.py --write`; without `--write` it

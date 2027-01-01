@@ -7,8 +7,9 @@
 // Tiles: NOAA opengeo (radar) and the Iowa Environmental Mesonet (HRRR), both redrawn by radar_style.js.
 // Map: OpenFreeMap. No keys. When IEM doesn't answer there's no forecast: the card shows NOAA's 2 hours
 // and checks IEM every 2 minutes. When NOAA doesn't answer, IEM's latest radar scan stands in for Now.
-// Tiles go through a queue (nearest Now first, a few at a time), because a busy IEM drops tiles when
-// it's asked for every frame at once; frames that come back mostly empty are skipped.
+// Tiles go through a queue (nearest Now first, a few at a time, never given up on), because a busy IEM
+// drops tiles when it's asked for every frame at once. The loop stays on the radar up to Now until every
+// forecast frame is in, then runs to the end.
 (function () {
   "use strict";
   var section = document.getElementById("radar-section"), card = document.getElementById("radar");
@@ -120,11 +121,13 @@
 
   // ---------- tile queue ----------
   // MapLibre hands over every tile of every frame at once (its own limit of 16 is raised for that) and
-  // the queue picks the order: frames nearest Now first, at most 6 requests at a time per service, so a
-  // busy server isn't hit with around a thousand requests. A tile that fails or hangs (20 s) waits and
-  // is asked for again, longer each time (WAITS), without holding a request slot; only after the last
-  // try does it give up. The loop plays the frames that are ready and picks up the rest as they fill in.
-  var LIMIT = 6, TILE_MS = 20e3, WAITS = [1500, 5e3, 15e3, 30e3, 60e3], busy = { wx: 0, noaa: 0 }, queue = [], byId = {};
+  // the queue picks the order: frames nearest Now first, a few requests at a time per service. IEM
+  // (iem.weather.im, behind Cloudflare) answers some requests with HTTP 422 when too many arrive at once,
+  // and the same tile loads when asked again, so it gets 3 at a time and a tile is never given up on:
+  // after a failure or a 20 s hang it waits (WAITS, then every 30 s) and is asked for again, without
+  // holding a slot. Waiting tiles stay put while the card is closed or the tab is hidden.
+  var LIMIT = { wx: 3, noaa: 6 }, TILE_MS = 20e3, WAITS = [1500, 3e3, 5e3, 10e3, 20e3, 30e3];
+  var busy = { wx: 0, noaa: 0 }, queue = [], byId = {};
   function tileJob(svc, params, ac) {
     var parts = params.url.split("#frame="), f = byId[parts[1]];
     return new Promise(function (res, rej) {
@@ -142,7 +145,7 @@
     for (var i = 0; i < queue.length;) {
       var j = queue[i];
       if (j.signal.aborted) { queue.splice(i, 1); finish(j); j.rej(new Error("tile no longer needed")); }
-      else if (busy[j.svc] < LIMIT) { queue.splice(i, 1); run(j); }
+      else if (busy[j.svc] < LIMIT[j.svc]) { queue.splice(i, 1); run(j); }
       else i++;
     }
   }
@@ -151,55 +154,48 @@
     busy[j.svc]++; j.tries++;
     j.signal.addEventListener("abort", stop);
     S.restyledTile(j.url, ac.signal, j.svc === "noaa" ? S.noaaDbz : undefined).then(function (data) {
-      finish(j, "ok"); j.res({ data: data });
+      finish(j, true); j.res({ data: data });
     }, function (e) {
       if (j.signal.aborted) { finish(j); j.rej(e); return; }
-      if (j.tries <= WAITS.length) {
-        if (!j.retried) { j.retried = true; if (mine(j.f)) { j.f.retrying = (j.f.retrying || 0) + 1; noteSoon(); } }
-        setTimeout(function () { queue.push(j); pump(); }, WAITS[j.tries - 1]);
-        return;
-      }
-      finish(j, "bad"); j.rej(e);
+      if (!j.retried) { j.retried = true; if (mine(j.f)) { j.f.retrying = (j.f.retrying || 0) + 1; noteSoon(); } }
+      later(j, WAITS[Math.min(j.tries, WAITS.length) - 1]);
     }).finally(function () { clearTimeout(t); j.signal.removeEventListener("abort", stop); busy[j.svc]--; pump(); });
   }
+  function later(j, ms) {
+    setTimeout(function () {
+      if (j.signal.aborted) { finish(j); j.rej(new Error("tile no longer needed")); return; }
+      if (!card.open || document.visibilityState !== "visible") { later(j, 5e3); return; }   // out of sight: wait
+      queue.push(j); pump();
+    }, ms);
+  }
   function mine(f) { return f && frames.indexOf(f) >= 0; }   // false for tiles of frames already replaced
-  // A tile is done: loaded ("ok"), given up ("bad"), or no longer wanted (no kind).
-  function finish(j, kind) {
+  // A tile is done: loaded (ok) or no longer wanted.
+  function finish(j, ok) {
     if (j.done) return;
     j.done = true;
     if (!mine(j.f)) return;
     if (j.retried) j.f.retrying--;
-    if (kind) j.f[kind] = (j.f[kind] || 0) + 1;
+    if (ok) j.f.ok = (j.f.ok || 0) + 1;
     noteSoon();
   }
-  // Ready: every tile of the frame is in or given up. Shown: ready, and not mostly given up.
-  function frame_ready(f) { return (f.ok || 0) + (f.bad || 0) > 0 && map.isSourceLoaded(f.id); }
-  function usable(f) { return frame_ready(f) && !((f.bad || 0) > 0 && f.bad >= (f.ok || 0)); }
+  // Ready: every tile of the frame is in.
+  function frame_ready(f) { return (f.ok || 0) > 0 && map.isSourceLoaded(f.id); }
+  // The loop is the radar up to Now until every forecast frame is ready; then it runs to the end.
+  function forecast_done() { return frames.every(function (f) { return f.kind !== "fc" || frame_ready(f); }); }
+  function in_loop(f) { return frame_ready(f) && (f.kind !== "fc" || forecast_done()); }
 
-  // A short line under the time: frames still loading, squares still being asked for again, or (after
-  // the last try) that the server is overloaded, with Try again (a full rebuild).
+  // A short line under the time while the forecast is still coming in (and when NOAA is missing).
   var noteTimer = null, noteText = null, noaaDown = false;
   function noteSoon() { clearTimeout(noteTimer); noteTimer = setTimeout(note, 300); }
   function note() {
-    var el = $("radar-note"), msg = "", offer = false, shown = 0, gaveUp = [], filling = [];
-    frames.forEach(function (f) {
-      if (usable(f)) shown++;
-      if (f.bad) gaveUp.push(f); else if (f.retrying > 0) filling.push(f);
-    });
-    function who(list) {
-      var fc = list.some(function (f) { return f.kind === "fc"; }), past = list.some(function (f) { return f.kind !== "fc"; });
-      return fc && past ? "NOAA's and Iowa State's radar servers are" : fc ? "Iowa State's radar server is" : "NOAA's radar server is";
-    }
-    function count(list) { return list.length === 1 ? "1 frame" : list.length + " frames"; }
+    var el = $("radar-note"), msg = "", offer = false;
+    var fcs = frames.filter(function (f) { return f.kind === "fc"; }), got = fcs.filter(frame_ready).length;
     if (noaaDown) { msg = "NOAA's radar didn't load, so Now is Iowa State's latest scan and there are no past 2 hours."; offer = true; }
-    if (gaveUp.length) {
-      msg += (msg ? " " : "") + who(gaveUp) + " overloaded right now (probably everyone checking the weather), so " + count(gaveUp) +
-        " couldn't load fully. Frames that are mostly missing are skipped.";
-      offer = true;
-    } else if (filling.length) {
-      msg += (msg ? " " : "") + who(filling) + " busy: " + count(filling) + " still filling in. They join the loop once they're in.";
-    } else if (frames.length && shown < frames.length) {
-      msg += (msg ? " " : "") + "Loading frames: " + shown + " of " + frames.length + " ready.";
+    if (got < fcs.length) {
+      var asking = fcs.some(function (f) { return f.retrying > 0; });
+      msg += (msg ? " " : "") + "Forecast: " + got + " of " + fcs.length + " frames in" +
+        (asking ? " (Iowa State's server is busy, so it keeps asking)" : "") +
+        ". It joins the loop once they're all in; until then the loop is the radar up to Now.";
     }
     var key = msg + offer;
     if (key === noteText) return;
@@ -400,10 +396,10 @@
         : ' <span class="radar-tag is-radar">' + (f.kind === "noaa" ? "NOAA radar" : "Radar") + "</span>");
   }
 
-  // The next frame that's ready; frames still loading are passed over and join the loop once they're in.
+  // The next frame in the loop: the radar up to Now, plus the forecast once all of it is in.
   function step() {
     var next = idx, n = 0;
-    do { next = next + 1 >= frames.length ? 0 : next + 1; } while (!usable(frames[next]) && ++n < frames.length);
+    do { next = next + 1 >= frames.length ? 0 : next + 1; } while (!in_loop(frames[next]) && ++n < frames.length);
     if (n >= frames.length) { timer = setTimeout(step, 250); return; }   // nothing ready yet: look again shortly
     var wrap = next <= idx;
     show(next, wrap);
