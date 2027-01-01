@@ -486,6 +486,9 @@ nav a:hover { color: var(--text); }
 .radar-tag { display: inline-block; font-size: 11px; line-height: 18px; padding: 0 8px; margin-left: 4px; border-radius: 999px; color: var(--sun); border: 1px solid rgba(255, 179, 71, .5); }
 .radar-tag.is-radar { color: var(--accent); border-color: rgba(var(--accent-rgb), .5); }
 .radar-err { color: #ff7a90; }
+.radar-note { display: flex; align-items: center; gap: 10px; margin: -2px 0 8px; font-size: 13px; color: var(--muted); }
+.radar-note[hidden] { display: none; }
+.radar-note .btn { margin-left: auto; flex: none; }
 .radar-backup { display: flex; align-items: flex-start; gap: 10px; margin: 0 0 10px; padding: 10px 12px; border-radius: 12px;
   background: rgba(255, 179, 71, .08); border: 1px solid rgba(255, 179, 71, .35); font-size: 13px; }
 .radar-backup[hidden] { display: none; }

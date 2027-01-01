@@ -39,17 +39,21 @@ a weather page for Mikey the gray Holsteiner's barn, made for the family.
   amounts (inches per hour: NWS 6-hour totals spread evenly as bars, each model a line, totals in the
   key matching the compare table); chance of rain lives on the week cards and in the hourly lists. "Hourly" drop-downs
   (blanket card from blanket time to 8 AM, and each day popup) list one row per hour via `Mane.hourly`.
-- Radar card (`radar.js`, tiles redrawn by `radar_style.js`): the latest NWS radar mosaic, then the
-  HRRR simulated radar every 15 minutes to the end of its newest run (about 16 hours ahead), from the
-  Iowa Environmental Mesonet's tile service, on an OpenFreeMap dark map (MapLibre from cdnjs, loaded
-  only when the card opens). No keys. Each tile's colours are IEM's N0Q scale, so `radar_style.js`
-  reads back the dBZ, drops echoes below 8 dBZ and redraws them in the site's palette. The card opens
-  when the NWS hourly chance reaches Mikey's radar setting (default 20%, `maneforecast.radar.v1`)
-  within 16 hours; otherwise it's a one-line drop-down. It always sits under the blanket card.
-  If IEM doesn't answer, the card loops NOAA's radar (opengeo `conus_bref_qcd` WMS) for the last 2 hours,
-  all NOAA keeps, with no forecast; `radar_style.js` decodes NOAA's colours (legend strip, with the
-  orange band placed by its green value) and redraws them the same way. It checks IEM every 2 minutes
-  and switches back by itself.
+- Radar card (`radar.js`, tiles redrawn by `radar_style.js`): NOAA's radar (opengeo `conus_bref_qcd`
+  WMS) for the last 2 hours up to Now (its newest scan, a few minutes old), then the HRRR simulated
+  radar every 15 minutes to the end of its newest run (about 16 hours ahead) from the Iowa
+  Environmental Mesonet's tile service, on an OpenFreeMap dark map (MapLibre from cdnjs, loaded only
+  when the card opens). No keys. `radar_style.js` reads each tile's colours back to dBZ (IEM's N0Q
+  scale; NOAA's legend strip, with the orange band placed by its green value), drops echoes below
+  8 dBZ and redraws them in the site's palette. The card opens when the NWS hourly chance reaches
+  Mikey's radar setting (default 20%, `maneforecast.radar.v1`) within 16 hours; otherwise it's a
+  one-line drop-down. It always sits under the blanket card.
+  Tiles go through a queue (frames nearest Now first, 6 requests at a time per service, one retry,
+  20 s timeout) because a busy IEM drops tiles when every frame is asked for at once (Jan 2027 storm:
+  patchwork squares, empty frames). Finished tiles are kept in memory until the next rebuild; at each
+  loop wrap, frames with missing squares ask again (5 rounds), and frames with half or more missing
+  are skipped, with a note. If IEM doesn't answer there's no forecast (NOAA alone, checks IEM every
+  2 minutes); if NOAA doesn't answer, IEM's latest radar scan is Now.
 - Personal site: no outbound links beyond the footer's data credits; `noindex` keeps it out of search.
 - Naming: lowercase words joined by underscores. Design: gateopenerguide palette (navy +
   `#5cb8ff`), Fraunces headings, Inter body; phones get one row per day, nothing scrolls sideways.
