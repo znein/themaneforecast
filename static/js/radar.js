@@ -183,14 +183,16 @@
   }
   // Ready: every tile of the frame is in.
   function frame_ready(f) { return (f.ok || 0) > 0 && map.isSourceLoaded(f.id); }
-  // The loop is the radar up to Now until every forecast frame is ready; then it runs to the end.
+  // Two views: the radar up to Now (−2 h to Now) until every forecast frame is ready, then Now to the end
+  // of the forecast. The past isn't part of the second view.
   function forecast_done() { return frames.every(function (f) { return f.kind !== "fc" || frame_ready(f); }); }
-  function in_loop(f) { return frame_ready(f) && (f.kind !== "fc" || forecast_done()); }
+  function in_loop(f) { return frame_ready(f) && (forecast_done() ? f.offset >= 0 : f.kind !== "fc"); }
 
   // A short line under the time while the forecast is still coming in (and when NOAA is missing).
   var noteTimer = null, noteText = null, noaaDown = false;
   function noteSoon() { clearTimeout(noteTimer); noteTimer = setTimeout(note, 300); }
   function note() {
+    if (frames.length && map && forecast_done() !== wide) ticks();   // also swaps the view while paused
     var el = $("radar-note"), msg = "", offer = false;
     var fcs = frames.filter(function (f) { return f.kind === "fc"; }), got = fcs.filter(frame_ready).length;
     if (noaaDown) { msg = "NOAA's radar didn't load, so Now is Iowa State's latest scan and there are no past 2 hours."; offer = true; }
@@ -198,7 +200,7 @@
       var asking = fcs.some(function (f) { return f.retrying > 0; });
       msg += (msg ? " " : "") + "Forecast: " + got + " of " + fcs.length + " frames in" +
         (asking ? " (Iowa State's server is busy, so it keeps asking)" : "") +
-        ". It joins the loop once they're all in; until then the loop is the radar up to Now.";
+        ". Once they're all in, the map switches to Now through the forecast; until then it's the last 2 hours of radar.";
     }
     var key = msg + offer;
     if (key === noteText) return;
@@ -359,8 +361,12 @@
     }).catch(fail).then(function () { building = false; });
   }
 
+  // The slider follows the view: −2 h to Now until every forecast frame is in, then Now to the end of the
+  // forecast. step() and note() call this again when the last frame arrives, to swap the views.
+  var wide = null;
   function ticks() {
-    var lo = frames[0].offset, hi = frames[frames.length - 1].offset, span = hi - lo || 1, s = $("radar-slider"), marks = [];
+    wide = forecast_done();
+    var lo = wide ? 0 : frames[0].offset, hi = wide ? frames[frames.length - 1].offset : 0, span = hi - lo || 1, s = $("radar-slider"), marks = [];
     s.min = lo; s.max = hi; s.step = 1;
     if (lo < 0) {   // the past: "−2 h" (hidden on phones when the forecast follows, where it would crowd Now)
       marks.push([lo, hi > 0 && lo <= -60 ? "−" + Math.round(-lo / 60) + " h" : ago(lo), hi > 0 ? "mid" : ""]);
@@ -404,6 +410,7 @@
     var next = idx, n = 0;
     do { next = next + 1 >= frames.length ? 0 : next + 1; } while (!in_loop(frames[next]) && ++n < frames.length);
     if (n >= frames.length) { timer = setTimeout(step, 250); return; }   // nothing ready yet: look again shortly
+    if (forecast_done() !== wide) ticks();   // the forecast just finished: swap to the Now-to-forecast view
     var wrap = next <= idx;
     show(next, wrap);
     note();

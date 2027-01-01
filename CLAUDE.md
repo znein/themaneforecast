@@ -58,7 +58,9 @@ a weather page for Mikey the gray Holsteiner's barn, made for the family.
   or the tab hidden) and is asked for again, without holding a slot. IEM's 422 comes with
   `cache-control: public, max-age=300` (Cloudflare and the browser replay it for 5 minutes), so
   retries add a changing `retry=` query; the first request stays plain so good tiles come from cache. The loop plays only the radar up
-  to Now (NOAA's 2 hours) until every forecast frame is in, then runs to the end; mixing in a few
+  to Now (NOAA's 2 hours) until every forecast frame is in, with the slider and its ticks covering
+  only −2 h to Now (like the NOAA-only view); then it swaps to Now to +16 h (no past frames: the two
+  views look too different to run as one loop); mixing in a few
   ready forecast frames made it jump from Now to +6 h and back. A note under the time counts the
   forecast frames in. Frames snap from one to the next (a crossfade on every step was tried and
   dropped: too flashy); only the wrap back to the start gets a short fade. If IEM doesn't answer
