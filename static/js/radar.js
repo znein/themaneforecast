@@ -24,6 +24,7 @@
   var AHEAD_H = 16;        // hours of forecast checked for rain: about where the 15-minute frames end
   var STEP = 150;          // ms each frame stays up while playing
   var HOLD_START = 0, WRAP_FADE = STEP;   // no pause at the loop point: same rhythm as every other frame
+  // While playing, each frame crossfades into the next over the whole step, so the rain flows instead of jumping.
   var ZOOM = 5.5, REBUILD_MS = 10 * 60e3;                  // fetch new frames when these are older
 
   // ---------- setting (saved on this device) ----------
@@ -112,18 +113,16 @@
   }
 
   // ---------- tile queue ----------
-  // Every tile waits its turn: frames nearest Now first, and each service gets only a few requests at a
-  // time, so a busy server isn't asked for every frame at once (around a thousand tiles). A tile that
-  // fails or hangs for 20 seconds is tried once more. Each frame counts what came back, so frames that
-  // are mostly empty squares can be skipped instead of flashing a patchwork.
-  // Finished tiles are kept (redrawn) in memory until the next rebuild: each time the loop wraps, frames
-  // with missing squares ask again, and only the missing squares go out (up to ROUNDS times).
-  var LIMIT = 6, TILE_MS = 20e3, TILE_RETRY_MS = 1500, ROUNDS = 5, busy = { wx: 0, noaa: 0 }, queue = [], byId = {}, kept = new Map();
+  // MapLibre hands over every tile of every frame at once (its own limit of 16 is raised for that) and
+  // the queue picks the order: frames nearest Now first, at most 6 requests at a time per service, so a
+  // busy server isn't hit with around a thousand requests. A tile that fails or hangs (20 s) waits and
+  // is asked for again, longer each time (WAITS), without holding a request slot; only after the last
+  // try does it give up. The loop plays the frames that are ready and picks up the rest as they fill in.
+  var LIMIT = 6, TILE_MS = 20e3, WAITS = [1500, 5e3, 15e3, 30e3, 60e3], busy = { wx: 0, noaa: 0 }, queue = [], byId = {};
   function tileJob(svc, params, ac) {
     var parts = params.url.split("#frame="), f = byId[parts[1]];
-    if (kept.has(parts[0])) { count(f, "ok"); return Promise.resolve({ data: kept.get(parts[0]).slice(0) }); }
     return new Promise(function (res, rej) {
-      queue.push({ svc: svc, key: parts[0], url: parts[0].replace(/^(wx|noaa):/, "https:"), f: f, pri: f ? Math.abs(f.offset) : 1e9,
+      queue.push({ svc: svc, url: parts[0].replace(/^(wx|noaa):/, "https:"), f: f, pri: f ? Math.abs(f.offset) : 1e9,
         signal: ac.signal, tries: 0, res: res, rej: rej });
       soon();
     });
@@ -136,7 +135,7 @@
     queue.sort(function (a, b) { return a.pri - b.pri; });
     for (var i = 0; i < queue.length;) {
       var j = queue[i];
-      if (j.signal.aborted) { queue.splice(i, 1); j.rej(new Error("tile no longer needed")); }
+      if (j.signal.aborted) { queue.splice(i, 1); finish(j); j.rej(new Error("tile no longer needed")); }
       else if (busy[j.svc] < LIMIT) { queue.splice(i, 1); run(j); }
       else i++;
     }
@@ -146,55 +145,64 @@
     busy[j.svc]++; j.tries++;
     j.signal.addEventListener("abort", stop);
     S.restyledTile(j.url, ac.signal, j.svc === "noaa" ? S.noaaDbz : undefined).then(function (data) {
-      kept.set(j.key, data.slice(0));
-      count(j.f, "ok"); j.res({ data: data });
+      finish(j, "ok"); j.res({ data: data });
     }, function (e) {
-      if (j.signal.aborted) { j.rej(e); return; }
-      if (j.tries < 2) { setTimeout(function () { queue.push(j); pump(); }, TILE_RETRY_MS); return; }
-      count(j.f, "bad"); j.rej(e);
+      if (j.signal.aborted) { finish(j); j.rej(e); return; }
+      if (j.tries <= WAITS.length) {
+        if (!j.retried) { j.retried = true; if (mine(j.f)) { j.f.retrying = (j.f.retrying || 0) + 1; noteSoon(); } }
+        setTimeout(function () { queue.push(j); pump(); }, WAITS[j.tries - 1]);
+        return;
+      }
+      finish(j, "bad"); j.rej(e);
     }).finally(function () { clearTimeout(t); j.signal.removeEventListener("abort", stop); busy[j.svc]--; pump(); });
   }
-  function count(f, k) {
-    if (!f || frames.indexOf(f) < 0) return;   // a tile for frames that were already replaced
-    f[k] = (f[k] || 0) + 1;
-    if (k === "bad") { clearTimeout(noteTimer); noteTimer = setTimeout(note, 500); }
+  function mine(f) { return f && frames.indexOf(f) >= 0; }   // false for tiles of frames already replaced
+  // A tile is done: loaded ("ok"), given up ("bad"), or no longer wanted (no kind).
+  function finish(j, kind) {
+    if (j.done) return;
+    j.done = true;
+    if (!mine(j.f)) return;
+    if (j.retried) j.f.retrying--;
+    if (kind) j.f[kind] = (j.f[kind] || 0) + 1;
+    noteSoon();
   }
-  // Half or more of a frame's tiles failed, or it's asking again for them: it's skipped while playing.
-  function blank(f) {
-    if (f.again && (f.ok || 0) + (f.bad || 0) > 0 && map.isSourceLoaded(f.id)) { f.again = false; note(); }
-    return f.again || ((f.bad || 0) > 0 && f.bad >= (f.ok || 0));
-  }
-  // At each wrap of the loop: frames with missing squares ask for them again (kept tiles come straight back).
-  function askAgain() {
-    frames.forEach(function (f) {
-      if (!f.bad || f.again || (f.rounds || 0) >= ROUNDS) return;
-      f.rounds = (f.rounds || 0) + 1; f.again = true; f.ok = f.bad = 0;
-      map.getSource(f.id).setTiles([tileURL(f)]);
-    });
-  }
+  // Ready: every tile of the frame is in or given up. Shown: ready, and not mostly given up.
+  function frame_ready(f) { return (f.ok || 0) + (f.bad || 0) > 0 && map.isSourceLoaded(f.id); }
+  function usable(f) { return frame_ready(f) && !((f.bad || 0) > 0 && f.bad >= (f.ok || 0)); }
 
-  // A short line under the time when something is missing. While frames are still asking again for
-  // their missing squares it says they're being filled in; once every round is used up it says the
-  // server is overloaded and offers Try again (a full rebuild).
-  var noteTimer = null, noaaDown = false;
+  // A short line under the time: frames still loading, squares still being asked for again, or (after
+  // the last try) that the server is overloaded, with Try again (a full rebuild).
+  var noteTimer = null, noteText = null, noaaDown = false;
+  function noteSoon() { clearTimeout(noteTimer); noteTimer = setTimeout(note, 300); }
   function note() {
-    var el = $("radar-note"), msg = "", offer = false;
-    var gaps = frames.filter(function (f) { return f.again || f.bad; });
-    var fc = gaps.some(function (f) { return f.kind === "fc"; }), past = gaps.some(function (f) { return f.kind !== "fc"; });
-    var who = fc && past ? "NOAA's and Iowa State's radar servers are" : fc ? "Iowa State's radar server is" : "NOAA's radar server is";
-    if (noaaDown) { msg = "NOAA's radar didn't load, so Now is Iowa State's latest scan and there are no past 2 hours."; offer = true; }
-    if (gaps.length) {
-      var n = gaps.length === 1 ? "1 frame" : gaps.length + " frames";
-      var trying = gaps.some(function (f) { return f.again || (f.rounds || 0) < ROUNDS; });
-      msg += (msg ? " " : "") + (trying ? who + " busy, so " + n + " are still filling in as the loop runs."
-        : who + " overloaded right now (probably everyone checking the weather), so " + n + " couldn't load fully. Frames that are mostly missing are skipped.");
-      if (!trying) offer = true;
+    var el = $("radar-note"), msg = "", offer = false, shown = 0, gaveUp = [], filling = [];
+    frames.forEach(function (f) {
+      if (usable(f)) shown++;
+      if (f.bad) gaveUp.push(f); else if (f.retrying > 0) filling.push(f);
+    });
+    function who(list) {
+      var fc = list.some(function (f) { return f.kind === "fc"; }), past = list.some(function (f) { return f.kind !== "fc"; });
+      return fc && past ? "NOAA's and Iowa State's radar servers are" : fc ? "Iowa State's radar server is" : "NOAA's radar server is";
     }
+    function count(list) { return list.length === 1 ? "1 frame" : list.length + " frames"; }
+    if (noaaDown) { msg = "NOAA's radar didn't load, so Now is Iowa State's latest scan and there are no past 2 hours."; offer = true; }
+    if (gaveUp.length) {
+      msg += (msg ? " " : "") + who(gaveUp) + " overloaded right now (probably everyone checking the weather), so " + count(gaveUp) +
+        " couldn't load fully. Frames that are mostly missing are skipped.";
+      offer = true;
+    } else if (filling.length) {
+      msg += (msg ? " " : "") + who(filling) + " busy: " + count(filling) + " still filling in. They join the loop once they're in.";
+    } else if (frames.length && shown < frames.length) {
+      msg += (msg ? " " : "") + "Loading frames: " + shown + " of " + frames.length + " ready.";
+    }
+    var key = msg + offer;
+    if (key === noteText) return;
+    noteText = key;
     el.hidden = !msg;
     if (!msg) return;
     el.innerHTML = "<span></span>" + (offer ? ' <button type="button" class="btn btn-small" id="radar-note-retry">Try again</button>' : "");
-    el.firstChild.textContent = msg.replace("1 frame are", "1 frame is");
-    if (offer) $("radar-note-retry").onclick = function () { el.hidden = true; builtAt = 0; build(); };
+    el.firstChild.textContent = msg;
+    if (offer) $("radar-note-retry").onclick = function () { el.hidden = true; noteText = null; builtAt = 0; build(); };
   }
 
   function setup() {
@@ -205,6 +213,7 @@
       if (!map) {
         // "wx://" (IEM) and "noaa://" tiles go through the tile queue, then are redrawn in the calmer
         // palette (NOAA's colours are decoded back to dBZ first).
+        maplibregl.setMaxParallelImageRequests(4096);   // MapLibre's own limit is 16, in frame order: let the queue decide
         maplibregl.addProtocol("wx", function (params, ac) { return tileJob("wx", params, ac); });
         maplibregl.addProtocol("noaa", function (params, ac) { return tileJob("noaa", params, ac); });
         map = new maplibregl.Map({
@@ -232,7 +241,7 @@
     play(false);
     clearTimeout(retryTimer);
     backup = false; $("radar-backup").hidden = true;
-    $("radar-note").hidden = true;
+    $("radar-note").hidden = true; noteText = null;
     var what = e && e.iem ? "The radar services (NOAA and Iowa State) aren't answering right now." : "The radar map didn't load.";
     $("radar-when").innerHTML = '<span class="radar-err">' + what + "</span> Trying again every 2 minutes. " +
       '<button type="button" class="btn btn-small" id="radar-retry">Try now</button>';
@@ -317,7 +326,7 @@
       play(false);
       frames.forEach(function (f) { map.removeLayer(f.id); map.removeSource(f.id); });
       frames = r.list;
-      byId = {}; kept.clear();
+      byId = {}; noteText = null;
       // "Now" is the newest radar scan: the last frame that isn't a forecast.
       var nowIdx = 0;
       frames.forEach(function (f, i) { if (f.kind !== "fc") nowIdx = i; });
@@ -366,17 +375,21 @@
     return "−" + (h ? h + " h" + (r ? " " + r + " min" : "") : r + " min");
   }
 
-  function setOpacity(f, v, ms) {
-    map.setPaintProperty(f.id, "raster-opacity-transition", { duration: ms || 0, delay: 0 });
+  function setOpacity(f, v, ms, delay) {
+    map.setPaintProperty(f.id, "raster-opacity-transition", { duration: ms || 0, delay: delay || 0 });
     map.setPaintProperty(f.id, "raster-opacity", v);
   }
-  // wrap: the jump from the last frame back to Now gets a short crossfade instead of a snap.
-  function show(i, wrap) {
+  // fade: ms to crossfade from the frame on screen (0 snaps, as when dragging the slider). Later frames
+  // are drawn above earlier ones, so going forward the new frame fades in on top and the old one drops
+  // out once it's covered; at the wrap (back to an earlier, lower frame) the old one fades out on top
+  // of it instead. Either way there's no see-through dip halfway.
+  function show(i, fade) {
     var old = frames[idx], f = frames[i];
-    if (old !== f) {
-      if (wrap) { setOpacity(old, 0, WRAP_FADE); setOpacity(f, 0); setOpacity(f, 1, WRAP_FADE); }
-      else { setOpacity(old, 0); setOpacity(f, 1); }
-    } else setOpacity(f, 1);
+    if (old !== f && fade) {
+      if (i > idx) { setOpacity(f, 1, fade); setOpacity(old, 0, 0, fade); }
+      else { setOpacity(f, 1); setOpacity(old, 0, fade); }
+    } else if (old !== f) { setOpacity(old, 0); setOpacity(f, 1); }
+    else setOpacity(f, 1);
     idx = i;
     $("radar-slider").value = f.offset;
     var m = f.offset, rel = m === 0 ? "Now" : m < 0 ? ago(m) : m < 60 ? "+" + m + " min" : "+" + String(Math.round(m / 6) / 10).replace(/\.0$/, "") + " h";
@@ -385,17 +398,15 @@
         : ' <span class="radar-tag is-radar">' + (f.kind === "noaa" ? "NOAA radar" : "Radar") + "</span>");
   }
 
-  function loaded(i) { return map.isSourceLoaded(frames[i].id); }
-  // The next frame worth showing; frames that came back mostly empty are passed over.
+  // The next frame that's ready; frames still loading are passed over and join the loop once they're in.
   function step() {
     var next = idx, n = 0;
-    do { next = next + 1 >= frames.length ? 0 : next + 1; } while (blank(frames[next]) && ++n < frames.length);
-    if (n >= frames.length) { timer = setTimeout(step, 1000); return; }   // nothing usable yet: look again in a second
-    if (!loaded(next)) { timer = setTimeout(step, 60); return; }   // tiles not in yet: check again shortly
-    var wrap = next <= idx;
-    if (wrap) askAgain();
-    show(next, wrap);
-    timer = setTimeout(step, wrap ? WRAP_FADE + HOLD_START : backup ? NOAA_STEP : STEP);
+    do { next = next + 1 >= frames.length ? 0 : next + 1; } while (!usable(frames[next]) && ++n < frames.length);
+    if (n >= frames.length) { timer = setTimeout(step, 250); return; }   // nothing ready yet: look again shortly
+    var wrap = next <= idx, ms = wrap ? WRAP_FADE : backup ? NOAA_STEP : STEP;
+    show(next, ms);
+    note();
+    timer = setTimeout(step, wrap ? WRAP_FADE + HOLD_START : ms);
   }
   function play(on, delay) {
     clearTimeout(timer); timer = null;
